@@ -1,0 +1,1958 @@
+﻿# WiFi Booster Pro - engine (เรียกจาก WiFiBoosterPro.exe)
+$ProgressPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+function Emit($type, $fields) { [Console]::Out.WriteLine('@@' + $type + "`t" + (($fields | ForEach-Object { "$_" -replace "[`t`r`n]", ' ' }) -join "`t")) }
+$global:DataRoot = if ($env:WB_DATA) { $env:WB_DATA } else { Join-Path $env:LOCALAPPDATA 'WiFiBoosterPro' }
+$global:BackupRoot = Join-Path $global:DataRoot 'Backup'
+
+# =====================================================================
+#  ฟังก์ชันพื้นฐาน
+# =====================================================================
+function Log($t) { [Console]::Out.WriteLine("$t") }
+
+# ---------- รวมผลของงานชุด ----------
+$global:Res = @{ ok = 0; skip = 0; fail = 0 }
+function Fail($msg) { Log "✘ $msg"; $global:Res.fail++ }
+function Send-Result {
+    Emit 'RESULT' @($global:Res.ok, $global:Res.skip, $global:Res.fail)
+    if (($global:Res.ok + $global:Res.skip + $global:Res.fail) -gt 0) {
+        Log ("สรุป: สำเร็จ {0} · ข้าม (ไม่รองรับ) {1} · ล้มเหลว {2}" -f $global:Res.ok, $global:Res.skip, $global:Res.fail)
+    }
+}
+function Step($group, $state, $label, $detail) {
+    $icon = switch ($state) { 'ok' { '✔' } 'bad' { '✘' } 'warn' { '⚠' } default { '⊘' } }
+    $line = "$icon $label"
+    if ($detail) { $line += " — $detail" }
+    Log $line
+    Emit 'STEP' @($group, $state, $label, $detail)
+}
+function Test-Reach($h, $ms) {
+    try { return ((New-Object System.Net.NetworkInformation.Ping).Send($h, $ms).Status -eq 'Success') } catch { return $false }
+}
+function Wait-Ipv4($a, $sec) {
+    for ($i = 0; $i -lt $sec; $i++) {
+        $got = Get-NetIPAddress -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notlike '169.254.*' }
+        if ($got) { return $true }
+        Start-Sleep -Seconds 1
+    }
+    return $false
+}
+
+# ---------- เรียกคำสั่งภายนอกแบบตรวจผลจริง ----------
+function Get-Native {
+    param([string]$exe, [string[]]$a)
+    $ErrorActionPreference = 'Continue'
+    $global:NativeExit = 0
+    $o = & $exe @a 2>&1
+    $global:NativeExit = $LASTEXITCODE
+    return @($o | ForEach-Object { "$_" } | Where-Object { $_ -ne 'System.Management.Automation.RemoteException' })
+}
+function Run-Native {
+    param([string]$exe, [string[]]$a)
+    foreach ($l in (Get-Native $exe $a)) { $s = $l.TrimEnd(); if ($s -and $s -ne 'Ok.') { Log "   $s" } }
+}
+function Net-Ok {
+    param([string]$exe, [string[]]$a)
+    $out = Get-Native $exe $a
+    if ($global:NativeExit -ne 0) {
+        $msg = (@($out | Where-Object { $_.Trim() }) | Select-Object -First 2) -join ' '
+        throw "$exe ไม่สำเร็จ (รหัส $($global:NativeExit)) $msg"
+    }
+}
+function Run-Strict {
+    param([string]$exe, [string[]]$a)
+    foreach ($l in (Get-Native $exe $a)) { $s = $l.TrimEnd(); if ($s -and $s -ne 'Ok.') { Log "   $s" } }
+    if ($global:NativeExit -ne 0) { throw "$exe ไม่สำเร็จ (รหัส $($global:NativeExit))" }
+}
+
+function Get-WifiAdapter {
+    $all = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object { $_.PhysicalMediaType -like '*802.11*' -or $_.Name -match 'Wi-?Fi|Wireless|WLAN' })
+    $up = $all | Where-Object { $_.Status -eq 'Up' } | Select-Object -First 1
+    if ($up) { return $up }
+    return ($all | Select-Object -First 1)
+}
+
+# ---------- เลือกการ์ดที่ใช้งาน: อัตโนมัติ / Wi-Fi / สาย LAN ----------
+$global:LinkFile = Join-Path $global:DataRoot 'link.mode'
+function Get-LinkMode {
+    try { $m = ("" + (Get-Content -Path $global:LinkFile -ErrorAction Stop | Select-Object -First 1)).Trim(); if ($m -in 'auto', 'wifi', 'lan') { return $m } } catch {}
+    return 'auto'
+}
+function Test-IsLan($a) {
+    if (-not $a) { return $false }
+    return ($a.PhysicalMediaType -notlike '*802.11*' -and $a.InterfaceDescription -notmatch 'Wireless|Wi-?Fi|802\.11|WLAN' -and $a.Name -notmatch 'Wi-?Fi|Wireless|WLAN')
+}
+function Get-LanAdapter {
+    $all = @(Get-NetAdapter -Physical -ErrorAction SilentlyContinue | Where-Object {
+        (Test-IsLan $_) -and $_.PhysicalMediaType -notlike '*Bluetooth*' -and $_.InterfaceDescription -notmatch 'Virtual|VMware|Hyper-V|VirtualBox|TAP|Bluetooth|Remote NDIS|USB.*RNDIS' })
+    $up = $all | Where-Object { $_.Status -eq 'Up' } | Select-Object -First 1
+    if ($up) { return $up }
+    return ($all | Select-Object -First 1)
+}
+function Get-TargetAdapter {
+    $m = Get-LinkMode
+    if ($m -eq 'wifi') { return (Get-WifiAdapter) }
+    if ($m -eq 'lan') { return (Get-LanAdapter) }
+    $l = Get-LanAdapter
+    if ($l -and $l.Status -eq 'Up') { return $l }
+    $w = Get-WifiAdapter
+    if ($w) { return $w }
+    return $l
+}
+function Speed-Mbps($t) {
+    if ("$t" -match '([\d.]+)\s*([GMK])bps') { $v = [double]$Matches[1]; if ($Matches[2] -eq 'G') { return $v * 1000 } elseif ($Matches[2] -eq 'K') { return $v / 1000 } else { return $v } }
+    return 0
+}
+function Send-Link {
+    $t = Get-TargetAdapter
+    Emit 'LINK' @((Get-LinkMode), $(if ($t) { if (Test-IsLan $t) { 'lan' } else { 'wifi' } } else { 'none' }), $(if ($t) { $t.Name } else { '' }))
+    foreach ($k in 'wifi', 'lan') {
+        $x = if ($k -eq 'lan') { Get-LanAdapter } else { Get-WifiAdapter }
+        if ($x) { Emit 'LADP' @($k, $x.Name, $x.InterfaceDescription, "$($x.Status)", "$($x.LinkSpeed)", "$($x.FullDuplex)") }
+        else { Emit 'LADP' @($k, '', '', 'none', '', '') }
+    }
+}
+function Check-Update($repo) {
+    if ($repo -notmatch '^[A-Za-z0-9_.-]{1,39}/[A-Za-z0-9_.-]{1,100}$') { Emit 'UPD' @("$env:WB_VER", '', '', 0, 'ชื่อ repo ต้องเป็นรูปแบบ owner/repo'); return }
+    try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
+    $hdr = @{ 'User-Agent' = 'WiFiBoosterPro'; 'Accept' = 'application/vnd.github+json' }
+    $r = $null
+    try {
+        $r = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -Headers $hdr -TimeoutSec 15 -ErrorAction Stop
+    } catch {
+        $m = $_.Exception.Message
+        if ($m -match '404') {
+            # ยังไม่มี Release: ลองดู tag แทน แล้วค่อยบอกสาเหตุ
+            try {
+                $t = @(Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/tags?per_page=30" -Headers $hdr -TimeoutSec 15 -ErrorAction Stop)
+                $best = $null; $bv = $null
+                foreach ($x in $t) { try { $v = [version](("" + $x.name).Trim().TrimStart('v','V') -replace '[^\d.].*$',''); if ($null -eq $bv -or $v -gt $bv) { $bv = $v; $best = $x } } catch {} }
+                if ($best) { $r = [pscustomobject]@{ tag_name = $best.name; html_url = "https://github.com/$repo/releases" } }
+            } catch {}
+            if (-not $r) {
+                $ok = $false
+                try { $null = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo" -Headers $hdr -TimeoutSec 15 -ErrorAction Stop; $ok = $true } catch {}
+                if ($ok) { $m = 'พบ repo แล้ว แต่ยังไม่มี Release หรือ tag เวอร์ชัน (ไปที่ GitHub > Releases > Create a new release ตั้ง tag เช่น v3.9.0)' }
+                else { $m = 'เข้า repo นี้ไม่ได้ (ถ้าเป็น Private จะตรวจไม่ได้ ต้องตั้งเป็น Public)' }
+                Emit 'UPD' @("$env:WB_VER", '', '', 0, $m); return
+            }
+        } else { Emit 'UPD' @("$env:WB_VER", '', '', 0, $m); return }
+    }
+    $tag = ("" + $r.tag_name).Trim().TrimStart('v', 'V')
+    $url = "" + $r.html_url
+    if ($url -notmatch '^https://github\.com/[A-Za-z0-9_./-]{1,200}$') { $url = "https://github.com/$repo/releases" }
+    $newer = 0
+    try { $newer = [int]([version]($tag -replace '[^\d.].*$', '') -gt [version]("$env:WB_VER")) } catch { Emit 'UPD' @("$env:WB_VER", $tag, $url, 0, "อ่านเลขเวอร์ชัน '$tag' ไม่ได้ (ควรเป็นรูปแบบ 3.6.0)"); return }
+    Emit 'UPD' @("$env:WB_VER", $tag, $url, $newer, '')
+}
+# ---------- ตรวจระบบ / รายงานปัญหา ----------
+function Get-WebView2Ver {
+    foreach ($k in @('HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'HKLM:\SOFTWARE\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}', 'HKCU:\Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}')) {
+        try { $v = (Get-ItemProperty -Path $k -ErrorAction Stop).pv; if ($v -and $v -ne '0.0.0.0') { return "$v" } } catch {}
+    }
+    return $null
+}
+$global:PreCap = $null
+function Pre($key, $st, $title, $detail, $fix, $act) {
+    if ($null -ne $global:PreCap) { [void]$global:PreCap.Add("[$st] ${title}: $detail"); return }
+    Emit 'PRE' @($key, $st, $title, $detail, $fix, $act)
+}
+function Run-Preflight {
+    try {
+        $os = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
+        $b = [int]$os.BuildNumber
+        if ($b -lt 17763) { Pre 'os' 'bad' 'เวอร์ชัน Windows' "$($os.Caption) (build $b)" 'Windows รุ่นนี้เก่าเกินไป ควรใช้ Windows 10 1809 ขึ้นไป' '' }
+        else { Pre 'os' 'ok' 'เวอร์ชัน Windows' "$($os.Caption) (build $b)" '' '' }
+    } catch { Pre 'os' 'warn' 'เวอร์ชัน Windows' 'อ่านข้อมูลไม่ได้' '' '' }
+    try {
+        $adm = (New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+        if ($adm) { Pre 'admin' 'ok' 'สิทธิ์ผู้ดูแลระบบ' 'โปรแกรมทำงานด้วยสิทธิ์ Administrator' '' '' }
+        else { Pre 'admin' 'bad' 'สิทธิ์ผู้ดูแลระบบ' 'ไม่มีสิทธิ์ Administrator' 'ปิดโปรแกรมแล้วเปิดใหม่ เลือก "ใช่" ตอน Windows ถามสิทธิ์' '' }
+    } catch { Pre 'admin' 'warn' 'สิทธิ์ผู้ดูแลระบบ' 'ตรวจไม่ได้' '' '' }
+    $lm = "$($ExecutionContext.SessionState.LanguageMode)"
+    if ($lm -eq 'FullLanguage') { Pre 'ps' 'ok' 'PowerShell' "v$($PSVersionTable.PSVersion) ($lm)" '' '' }
+    else { Pre 'ps' 'bad' 'PowerShell' "โหมด $lm" 'PowerShell ถูกจำกัดโดยนโยบายองค์กรหรือโปรแกรมความปลอดภัย โปรแกรมจะทำงานไม่ครบ' '' }
+    $wv = Get-WebView2Ver
+    if ($wv) { Pre 'wv2' 'ok' 'Microsoft Edge WebView2' "เวอร์ชัน $wv" '' '' } else { Pre 'wv2' 'warn' 'Microsoft Edge WebView2' 'ตรวจไม่พบในรีจิสทรี (แต่หน้าจอนี้เปิดได้ จึงมักใช้งานได้ตามปกติ)' 'ถ้าเปิดโปรแกรมแล้วมีปัญหา ให้รัน Setup.exe ใหม่แล้วติ๊กติดตั้ง WebView2' '' }
+    try {
+        $t = Join-Path $global:DataRoot ('_t' + [guid]::NewGuid().ToString('N')); New-Item -ItemType Directory -Path $global:DataRoot -Force | Out-Null
+        Set-Content -LiteralPath $t -Value 'x' -ErrorAction Stop; Remove-Item -LiteralPath $t -Force
+        Pre 'data' 'ok' 'โฟลเดอร์เก็บข้อมูล' "$($global:DataRoot)" '' ''
+    } catch { Pre 'data' 'bad' 'โฟลเดอร์เก็บข้อมูล' "$($global:DataRoot) เขียนไม่ได้" 'ตรวจสิทธิ์โฟลเดอร์ หรือย้ายโปรแกรมไปไว้ที่อื่น (เช่น ไม่ใช่ในโฟลเดอร์ที่ถูกล็อก)' '' }
+    $w = $null; try { $w = Get-WifiAdapter } catch {}
+    if ($w) { Pre 'wifi' 'ok' 'การ์ด Wi-Fi' "$($w.InterfaceDescription) · $($w.Status)" '' '' } else { Pre 'wifi' 'warn' 'การ์ด Wi-Fi' 'ไม่พบการ์ด Wi-Fi' 'ถ้าเครื่องนี้ใช้สาย LAN อย่างเดียวถือว่าปกติ' '' }
+    $l = $null; try { $l = Get-LanAdapter } catch {}
+    if ($l) { Pre 'lan' 'ok' 'การ์ด LAN' "$($l.InterfaceDescription) · $($l.Status)" '' '' } else { Pre 'lan' 'warn' 'การ์ด LAN' 'ไม่พบการ์ด LAN' 'ถ้าใช้ Wi-Fi อย่างเดียวถือว่าปกติ' '' }
+    $ok = $false
+    try { $pg = New-Object Net.NetworkInformation.Ping; $rp = $pg.Send('1.1.1.1', 2000); $ok = ($rp.Status -eq 'Success') } catch {}
+    if ($ok) { Pre 'net' 'ok' 'ออกอินเทอร์เน็ต' 'ping 1.1.1.1 ได้' '' '' } else { Pre 'net' 'warn' 'ออกอินเทอร์เน็ต' 'ping 1.1.1.1 ไม่ได้' 'ตรวจว่าต่อเน็ตอยู่ (ฟีเจอร์ตรวจอัปเดตและ VPN ต้องใช้เน็ต) บางเครือข่ายบล็อก ping จึงอาจแจ้งผิดได้' '' }
+    $dn = $false
+    try { $a = [Net.Dns]::GetHostAddresses('github.com'); $dn = ($a.Count -gt 0) } catch {}
+    if ($dn) { Pre 'dns' 'ok' 'แปลงชื่อเว็บ (DNS)' 'เข้าถึง github.com ได้' '' '' } else { Pre 'dns' 'warn' 'แปลงชื่อเว็บ (DNS)' 'หา github.com ไม่เจอ' 'ลองเปลี่ยน DNS ที่หน้า DNS ในโปรแกรมนี้' '' }
+    $ov = $null; try { $ov = Find-OpenVpn } catch {}
+    if ($ov) { Pre 'ovpn' 'ok' 'OpenVPN (สำหรับหน้า VPN)' "$ov" '' '' } else { Pre 'ovpn' 'warn' 'OpenVPN (สำหรับหน้า VPN)' 'ยังไม่ได้ติดตั้ง' 'กดปุ่มด้านขวาเพื่อติดตั้งตัวที่มากับโปรแกรม (ต้องใช้เฉพาะถ้าจะใช้ VPN)' 'vpn_install' }
+}
+function Run-Report {
+    $o = New-Object System.Collections.ArrayList
+    function Sec($t) { [void]$o.Add(''); [void]$o.Add("=== $t ===") }
+    Sec 'Windows'
+    try { $os = Get-CimInstance Win32_OperatingSystem; [void]$o.Add("$($os.Caption) build $($os.BuildNumber) $($os.OSArchitecture) ภาษา $($os.OSLanguage)") } catch { [void]$o.Add("อ่านไม่ได้: $($_.Exception.Message)") }
+    [void]$o.Add("PowerShell $($PSVersionTable.PSVersion) mode=$($ExecutionContext.SessionState.LanguageMode)")
+    [void]$o.Add("WebView2 runtime: $(Get-WebView2Ver)")
+    Sec 'ตรวจระบบ'
+    $global:PreCap = New-Object System.Collections.ArrayList
+    try { Run-Preflight } catch { [void]$global:PreCap.Add("ตรวจไม่สำเร็จ: $($_.Exception.Message)") }
+    foreach ($l in $global:PreCap) { [void]$o.Add($l) }
+    $global:PreCap = $null
+    Sec 'การ์ดเครือข่าย'
+    try { Get-NetAdapter -ErrorAction Stop | ForEach-Object { [void]$o.Add("$($_.Name) | $($_.Status) | $($_.LinkSpeed) | $($_.InterfaceDescription) | driver $($_.DriverVersion) $($_.DriverDate)") } } catch { [void]$o.Add("อ่านไม่ได้: $($_.Exception.Message)") }
+    Sec 'DNS ที่ใช้'
+    try { Get-DnsClientServerAddress -AddressFamily IPv4 -ErrorAction Stop | Where-Object { $_.ServerAddresses } | ForEach-Object { [void]$o.Add("$($_.InterfaceAlias): $($_.ServerAddresses -join ', ')") } } catch { [void]$o.Add("อ่านไม่ได้: $($_.Exception.Message)") }
+    Sec 'OpenVPN'
+    try { [void]$o.Add("path: $(Find-OpenVpn)") } catch {}
+    try { [void]$o.Add("โปรไฟล์ VPN ที่นำเข้า: " + @(Get-ChildItem -LiteralPath (Vpn-Dir) -Filter '*.ovpn' -ErrorAction SilentlyContinue).Count) } catch {}
+    Sec 'ไฟร์วอลล์/ความปลอดภัย (สรุป)'
+    try { Get-NetFirewallProfile -ErrorAction Stop | ForEach-Object { [void]$o.Add("$($_.Name): enabled=$($_.Enabled)") } } catch { [void]$o.Add("อ่านไม่ได้") }
+    foreach ($l in $o) { [Console]::Out.WriteLine($l) }
+}
+# ---------- VPN (ใช้ OpenVPN ที่ผู้ใช้ติดตั้งไว้ แต่ควบคุมจากในแอปนี้) ----------
+function Vpn-Dir { $d = Join-Path $global:DataRoot 'vpn'; if (-not (Test-Path $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }; return $d }
+function Find-OpenVpn {
+    $c = @("$env:ProgramFiles\OpenVPN\bin\openvpn.exe", "${env:ProgramFiles(x86)}\OpenVPN\bin\openvpn.exe")
+    try { $k = (Get-ItemProperty 'HKLM:\SOFTWARE\OpenVPN' -ErrorAction Stop).exe_path; if ($k) { $c += $k } } catch {}
+    foreach ($p in $c) { if ($p -and (Test-Path -LiteralPath $p)) { return $p } }
+    $g = Get-Command 'openvpn.exe' -ErrorAction SilentlyContinue
+    if ($g) { return $g.Source }
+    return $null
+}
+function Test-VpnName($n) { return ($n -match '^[A-Za-z0-9._ -]{1,40}$') }
+# ตัดคำสั่งที่สั่งให้รันโปรแกรม/สคริปต์ได้ออกจากไฟล์ .ovpn แล้วรายงานสิ่งที่ตัด
+function Get-VpnClean([string]$text) {
+    $blocked = New-Object System.Collections.ArrayList
+    $ext = New-Object System.Collections.ArrayList
+    $out = New-Object System.Collections.ArrayList
+    $needAuth = $false; $remote = ''; $inBlock = $false; $cipher = ''; $hasDC = $false; $comp = $false
+    foreach ($raw in ($text -split "`r?`n")) {
+        $l = $raw.Trim()
+        if ($inBlock) { [void]$out.Add($raw); if ($l -match '^</[a-z0-9-]+>$') { $inBlock = $false }; continue }
+        if ($l -match '^<[a-z0-9-]+>$') { $inBlock = $true; [void]$out.Add($raw); continue }
+        if ($l -match '^(up|down|route-up|route-pre-down|ipchange|tls-verify|auth-user-pass-verify|client-connect|client-disconnect|learn-address|plugin|management\S*|script-security|log|log-append|writepid|daemon|service|config|cd|chroot|setcon|up-restart|down-pre|askpass|status|echo|http-proxy-user-pass)(\s|$)') {
+            [void]$blocked.Add(($l -split '\s+')[0]); continue }
+        if ($l -match '^auth-user-pass(\s|$)') { $needAuth = $true; continue }
+        if ($l -match '^(ca|cert|key|pkcs12|tls-auth|tls-crypt|tls-crypt-v2|crl-verify|extra-certs|secret|dh)\s+\S+') { [void]$ext.Add(($l -split '\s+')[0]) }
+        if ($l -match '^cipher\s+([A-Za-z0-9-]{3,30})\s*$') { $cipher = $Matches[1] }
+        if ($l -match '^data-ciphers(\s|$)') { $hasDC = $true }
+        if ($l -match '^(comp-lzo|compress)(\s|$)') { $comp = $true }
+        if (-not $remote -and $l -match '^remote\s+(\S+)(\s+(\d+))?') { $remote = $Matches[1] + $(if ($Matches[3]) { ':' + $Matches[3] } else { '' }) }
+        [void]$out.Add($raw)
+    }
+    return @{ Text = ($out -join "`r`n"); Blocked = @($blocked | Select-Object -Unique); Ext = @($ext | Select-Object -Unique); NeedAuth = $needAuth; Remote = $remote; Cipher = $cipher; HasDC = $hasDC; Comp = $comp }
+}
+function Vpn-Env {
+    $exe = Find-OpenVpn; $ver = ''; $drv = 0
+    if ($exe) { try { $ver = ((& $exe --version 2>&1 | Select-Object -First 1) -replace '\s+\[.*$', '') } catch {} }
+    try { $drv = @(Get-NetAdapter -IncludeHidden -ErrorAction SilentlyContinue | Where-Object { $_.InterfaceDescription -match 'TAP-Windows|Wintun|OpenVPN|ovpn-dco' }).Count } catch {}
+    $conn = [int](Test-Path -LiteralPath "$env:ProgramFiles\OpenVPN Connect")
+    Emit 'VPNENV' @($(if ($exe) { $exe } else { '' }), "$ver", $drv, $conn)
+}
+function Vpn-List {
+    $d = Vpn-Dir
+    Get-ChildItem -LiteralPath $d -Filter '*.ovpn' -File -ErrorAction SilentlyContinue | Sort-Object Name | ForEach-Object {
+        $n = $_.BaseName
+        if (-not (Test-VpnName $n)) { return }
+        $c = Get-VpnClean (Get-Content -LiteralPath $_.FullName -Raw -Encoding UTF8)
+        Emit 'VPNP' @($n, [int]$c.NeedAuth, $c.Remote, ($c.Blocked -join ','), ($c.Ext -join ','))
+    }
+}
+function Vpn-Delete($n) {
+    if (-not (Test-VpnName $n)) { throw 'ชื่อโปรไฟล์ไม่ถูกต้อง' }
+    $f = Join-Path (Vpn-Dir) "$n.ovpn"
+    if (Test-Path -LiteralPath $f) { Remove-Item -LiteralPath $f -Force; Log "ลบโปรไฟล์ $n แล้ว" }
+}
+function Vpn-Geo([string]$ip) {
+    $f = Join-Path (Vpn-Dir) 'geo.csv'
+    $cache = @{}
+    if (Test-Path -LiteralPath $f) { foreach ($l in (Get-Content -LiteralPath $f -Encoding UTF8)) { $p = $l -split "`t"; if ($p.Count -ge 3) { $cache[$p[0]] = @($p[1], $p[2]) } } }
+    if ($cache.ContainsKey($ip)) { return $cache[$ip] }
+    $res = @('', '')
+    $o = $null
+    if (-not [Net.IPAddress]::TryParse($ip, [ref]$o)) { return $res }
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $g = Invoke-RestMethod -Uri ("https://ipwho.is/" + $o.ToString() + "?fields=success,country,country_code") -TimeoutSec 6 -ErrorAction Stop
+        if ($g.success) { $res = @("$($g.country_code)", "$($g.country)"); Add-Content -LiteralPath $f -Value ("$ip`t$($res[0])`t$($res[1])") -Encoding UTF8 }
+    } catch {}
+    return $res
+}
+# วัดเวลาตอบรับของเซิร์ฟเวอร์ OpenVPN แบบ UDP โดยส่งแพ็กเก็ตเริ่มต้นการเชื่อมต่อ (ใช้ได้เมื่อเซิร์ฟเวอร์ไม่บล็อกปิงและไม่ใช้ tls-auth/tls-crypt)
+function Probe-OvpnUdp($ip, [int]$port) {
+    $u = New-Object Net.Sockets.UdpClient
+    try {
+        $u.Client.ReceiveTimeout = 1500
+        $u.Connect($ip, $port)
+        $sid = New-Object byte[] 8; (New-Object Random).NextBytes($sid)
+        $pkt = [byte[]](@(0x38) + $sid + @(0) + @(0, 0, 0, 0))
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        [void]$u.Send($pkt, $pkt.Length)
+        $ep = New-Object Net.IPEndPoint ([Net.IPAddress]::Any, 0)
+        $resp = $u.Receive([ref]$ep)
+        if ($resp.Length -gt 0 -and (([int]$resp[0] -shr 3) -eq 8)) { return [int]$sw.ElapsedMilliseconds }
+    } catch {} finally { $u.Close() }
+    return -1
+}
+function Vpn-GeoAll {
+    foreach ($f in @(Get-ChildItem -LiteralPath (Vpn-Dir) -Filter '*.ovpn' -File -ErrorAction SilentlyContinue | Sort-Object Name)) {
+        $n = $f.BaseName; if (-not (Test-VpnName $n)) { continue }
+        $txt = Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8
+        if ($txt -notmatch '(?m)^\s*remote\s+(\S+)') { continue }
+        $h = $Matches[1]; $ip = $null
+        try { $all = [Net.Dns]::GetHostAddresses($h); $ip = ($all | Where-Object { $_.AddressFamily -eq 'InterNetwork' } | Select-Object -First 1); if (-not $ip) { $ip = $all | Select-Object -First 1 } } catch {}
+        if (-not $ip) { continue }
+        $g = Vpn-Geo $ip.ToString()
+        Emit 'VPNGEO' @($n, $ip.ToString(), $g[0], $g[1])
+    }
+}
+# วัดปิงไปยังเซิร์ฟเวอร์ (remote) ของแต่ละโปรไฟล์ และหาประเทศจาก IP เซิร์ฟเวอร์ (ส่งเฉพาะ IP เซิร์ฟเวอร์ ไม่ส่ง IP ของผู้ใช้)
+function Vpn-Ping([string]$only) {
+    $onlyList = @(); if ($only) { $onlyList = @($only -split ',' | Where-Object { Test-VpnName $_ }) }
+    $files = @(Get-ChildItem -LiteralPath (Vpn-Dir) -Filter '*.ovpn' -File -ErrorAction SilentlyContinue | Sort-Object Name)
+    $pg = New-Object Net.NetworkInformation.Ping
+    foreach ($f in $files) {
+        $n = $f.BaseName
+        if (-not (Test-VpnName $n)) { continue }
+        if ($onlyList -and $onlyList -notcontains $n) { continue }
+        $txt = Get-Content -LiteralPath $f.FullName -Raw -Encoding UTF8
+        $h = ''; $port = ''; $proto = 'udp'
+        if ($txt -match '(?m)^\s*proto\s+(tcp|udp)') { $proto = $Matches[1] }
+        if ($txt -match '(?m)^\s*remote\s+(\S+)(?:[ \t]+(\d+))?(?:[ \t]+(tcp|udp)\S*)?') { $h = $Matches[1]; $port = $Matches[2]; if ($Matches[3]) { $proto = $Matches[3] } }
+        if (-not $h) { Emit 'VPNPING' @($n, '', -1, 100, 'none', '', ''); continue }
+        $ip = $null
+        try { $all = [Net.Dns]::GetHostAddresses($h); $ip = ($all | Where-Object { $_.AddressFamily -eq 'InterNetwork' } | Select-Object -First 1); if (-not $ip) { $ip = $all | Select-Object -First 1 } } catch {}
+        if (-not $ip) { Emit 'VPNPING' @($n, '', -1, 100, 'dns', '', ''); continue }
+        $ms = @(); $tries = 4
+        for ($i = 0; $i -lt $tries; $i++) { try { $r = $pg.Send($ip, 1500); if ($r.Status -eq 'Success') { $ms += [int]$r.RoundtripTime } } catch {} }
+        $method = 'icmp'
+        if ($ms.Count -eq 0 -and $proto -eq 'udp' -and $txt -notmatch '(?m)^\s*(tls-auth|tls-crypt|tls-crypt-v2)\b|<tls-(auth|crypt|crypt-v2)>') {
+            $method = 'ovpn'; $tries = 3
+            $pt = if ($port) { [int]$port } else { 1194 }
+            for ($i = 0; $i -lt $tries; $i++) { $x = Probe-OvpnUdp $ip $pt; if ($x -ge 0) { $ms += $x } }
+        }
+        if ($ms.Count -eq 0 -and $port -and $proto -eq 'tcp') {
+            $method = 'tcp'; $tries = 3
+            for ($i = 0; $i -lt $tries; $i++) {
+                $c = New-Object Net.Sockets.TcpClient
+                try { $sw = [Diagnostics.Stopwatch]::StartNew(); $a = $c.BeginConnect($ip, [int]$port, $null, $null); if ($a.AsyncWaitHandle.WaitOne(2000)) { $c.EndConnect($a); $ms += [int]$sw.ElapsedMilliseconds } } catch {} finally { $c.Close() }
+            }
+        }
+        $geo = Vpn-Geo $ip.ToString()
+        $avg = if ($ms.Count) { [int][Math]::Round(($ms | Measure-Object -Average).Average) } else { -1 }
+        $loss = [int][Math]::Round(100 * ($tries - $ms.Count) / $tries)
+        Emit 'VPNPING' @($n, $ip.ToString(), $avg, $loss, $method, $geo[0], $geo[1])
+    }
+}
+function Run-Vpn($name) {
+    $run = Join-Path (Vpn-Dir) 'run'
+    if (-not (Test-Path $run)) { New-Item -ItemType Directory -Path $run -Force | Out-Null }
+    $auth = Join-Path $run 'auth.txt'; $pidf = Join-Path $run 'openvpn.pid'; $log = Join-Path $run 'openvpn.log'; $cfg = Join-Path $run 'active.ovpn'
+    try {
+        if (-not (Test-VpnName $name)) { Emit 'VPN' @('error', '', 'ชื่อโปรไฟล์ไม่ถูกต้อง'); return }
+        $exe = Find-OpenVpn
+        if (-not $exe) { Emit 'VPN' @('error', '', 'ไม่พบ OpenVPN ในเครื่อง ติดตั้ง OpenVPN Community ก่อน'); return }
+        $src = Join-Path (Vpn-Dir) "$name.ovpn"
+        if (-not (Test-Path -LiteralPath $src)) { Emit 'VPN' @('error', '', 'ไม่พบไฟล์โปรไฟล์'); return }
+        $c = Get-VpnClean (Get-Content -LiteralPath $src -Raw -Encoding UTF8)
+        if ($c.Ext.Count) { Emit 'VPN' @('error', '', 'ไฟล์ .ovpn นี้อ้างไฟล์ภายนอก (' + ($c.Ext -join ', ') + ') ต้องเป็นไฟล์ที่ฝังใบรับรองไว้ในไฟล์เดียว'); return }
+        if ($c.NeedAuth -and -not (Test-Path $auth)) { Emit 'VPN' @('error', '', 'โปรไฟล์นี้ต้องใช้ชื่อผู้ใช้และรหัสผ่าน'); return }
+        if ($c.Blocked.Count) { Log ('⚠ ตัดคำสั่งที่รันโปรแกรมภายนอกได้ออก: ' + ($c.Blocked -join ', ')) }
+        [IO.File]::WriteAllText($cfg, $c.Text, (New-Object Text.UTF8Encoding($false)))
+        Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
+        $a = @('--config', "`"$cfg`"", '--log', "`"$log`"", '--verb', '3', '--connect-retry-max', '5')
+        if ($c.NeedAuth) { $a += @('--auth-user-pass', "`"$auth`"", '--auth-nocache') }
+        # OpenVPN 2.6+ ไม่ยอมใช้รหัสแบบเก่า (เช่น AES-128-CBC) ถ้าไม่ระบุ data-ciphers ต่างจาก OpenVPN Connect ที่ยอม จึงเติมให้เพื่อให้เซิร์ฟเวอร์เก่าต่อได้
+        if (-not $c.HasDC) {
+            $dc = 'AES-256-GCM:AES-128-GCM:CHACHA20-POLY1305:AES-256-CBC:AES-192-CBC:AES-128-CBC'
+            if ($c.Cipher -and ($dc -split ':') -notcontains $c.Cipher) { $dc += ':' + $c.Cipher }
+            $a += @('--data-ciphers', $dc)
+            if ($c.Cipher) { $a += @('--data-ciphers-fallback', $c.Cipher) }
+        }
+        if ($c.Comp) { $a += @('--allow-compression', 'yes') }
+        Emit 'VPN' @('connecting', '', "กำลังเชื่อมต่อ $name")
+        $p = Start-Process -FilePath $exe -ArgumentList ($a -join ' ') -WorkingDirectory $run -WindowStyle Hidden -PassThru
+        Set-Content -Path $pidf -Value $p.Id -Encoding ASCII
+        $pos = 0; $ip = ''; $state = 'connecting'; $t0 = Get-Date; $lastMsg = ''; $lastErr = ''
+        while (-not $p.HasExited) {
+            Start-Sleep -Milliseconds 700
+            $lines = @()
+            try { $lines = @(Get-Content -LiteralPath $log -Encoding UTF8 -ErrorAction Stop) } catch {}
+            for ($i = $pos; $i -lt $lines.Count; $i++) {
+                $l = $lines[$i]
+                if ($l -match '(DHCP IP/netmask of|net_addr_v4_add:)\s*(\d+\.\d+\.\d+\.\d+)') { $ip = $Matches[2] }
+                if ($l -match 'Initialization Sequence Completed') {
+                    $state = 'connected'
+                    if ($c.NeedAuth) { Remove-Item -LiteralPath $auth -Force -ErrorAction SilentlyContinue }
+                    $pub = ''; try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $pub = (Invoke-RestMethod -Uri 'https://api.ipify.org' -TimeoutSec 6).ToString().Trim() } catch {}
+                    Emit 'VPN' @('connected', $ip, $pub); Log "✔ เชื่อมต่อ VPN แล้ว ($name)"
+                }
+                elseif ($l -match 'AUTH_FAILED') { Emit 'VPN' @('autherr', '', 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง'); Log '✘ VPN: ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง' }
+                elseif ($l -match 'TLS Error: TLS key negotiation failed|TLS handshake failed') { Emit 'VPN' @('connecting', '', 'ติดต่อเซิร์ฟเวอร์ไม่ได้ (ตรวจที่อยู่/พอร์ต/ไฟร์วอลล์) กำลังลองใหม่'); Log '… VPN: ติดต่อเซิร์ฟเวอร์ไม่ได้ กำลังลองใหม่' }
+                elseif ($l -match 'ERROR:|Options error|Exiting due to fatal error') {
+                    $msg = ($l -replace '^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d\s+', '').Trim()
+                    if ($msg -ne $lastMsg) { Log ('✘ VPN: ' + $msg); $lastMsg = $msg }
+                    if ($msg -match 'cipher') { $lastErr = 'เซิร์ฟเวอร์ใช้รหัสแบบเก่าที่ OpenVPN ไม่ยอมรับ ดูรายละเอียดใน log'; Emit 'VPN' @('error', '', $lastErr) }
+                    elseif ($msg -match 'Exiting due to fatal error' -and -not $lastErr) { $lastErr = 'เชื่อมต่อไม่สำเร็จ ดูสาเหตุใน log'; Emit 'VPN' @('error', '', $lastErr) }
+                }
+                elseif ($l -match 'process restarting|Connection reset|Inactivity timeout') { Emit 'VPN' @('connecting', '', 'การเชื่อมต่อหลุด กำลังต่อใหม่'); Log '… VPN หลุด กำลังต่อใหม่' }
+            }
+            $pos = $lines.Count
+        }
+        Emit 'VPN' @($(if ($state -eq 'connected') { 'ended' } else { 'error' }), '', $(if ($lastErr -and $state -ne 'connected') { $lastErr } else { "OpenVPN ปิดตัว (รหัส $($p.ExitCode))" }))
+    }
+    finally {
+        Remove-Item -LiteralPath $auth -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $pidf -Force -ErrorAction SilentlyContinue
+        Remove-Item -LiteralPath $cfg -Force -ErrorAction SilentlyContinue
+    }
+}
+function Lan-Info {
+    $a = Get-LanAdapter
+    if (-not $a) { Step 'lan' 'bad' 'พบการ์ด LAN' 'ไม่พบการ์ด LAN (Ethernet) ในเครื่องนี้'; $global:Res.fail++; return }
+    Step 'lan' 'ok' 'พบการ์ด LAN' $a.InterfaceDescription; $global:Res.ok++
+    if ($a.Status -ne 'Up') { Step 'lan' 'bad' 'เสียบสาย LAN' "สถานะ $($a.Status) ตรวจว่าเสียบสายแน่นทั้งสองด้าน และไฟที่พอร์ตติด"; $global:Res.fail++; return }
+    Step 'lan' 'ok' 'เสียบสาย LAN' 'เชื่อมต่ออยู่'; $global:Res.ok++
+    $sp = Speed-Mbps $a.LinkSpeed
+    if ($sp -ge 1000) { Step 'lan' 'ok' 'ความเร็วลิงก์' "$($a.LinkSpeed)"; $global:Res.ok++ }
+    elseif ($sp -gt 0) { Step 'lan' 'warn' 'ความเร็วลิงก์' "$($a.LinkSpeed) ถ้าการ์ดและเราท์เตอร์รองรับ 1 Gbps อาจเป็นเพราะสายชำรุด หัวสายไม่แน่น หรือสายต่ำกว่า Cat5e"; $global:Res.ok++ }
+    if ($a.FullDuplex -eq $false) { Step 'lan' 'warn' 'Duplex' 'เป็น Half Duplex ควรเป็น Full ลองตั้ง Speed & Duplex เป็น Auto ในหน้าตั้งค่าการ์ด'; $global:Res.ok++ }
+    else { Step 'lan' 'ok' 'Duplex' 'Full Duplex'; $global:Res.ok++ }
+    try {
+        $st = Get-NetAdapterStatistics -Name $a.Name -ErrorAction Stop
+        $err = [int64]$st.ReceivedPacketErrors + [int64]$st.OutboundPacketErrors
+        $drop = [int64]$st.ReceivedDiscardedPackets + [int64]$st.OutboundDiscardedPackets
+        if ($err -eq 0 -and $drop -eq 0) { Step 'lan' 'ok' 'แพ็กเก็ตเสีย/ถูกทิ้ง' 'ไม่มี'; $global:Res.ok++ }
+        else { Step 'lan' 'warn' 'แพ็กเก็ตเสีย/ถูกทิ้ง' "เสีย $err ถูกทิ้ง $drop (นับตั้งแต่เปิดเครื่อง) ถ้าตัวเลขสูงให้ลองเปลี่ยนสายหรือพอร์ต"; $global:Res.ok++ }
+    } catch {}
+    $gw = Get-GatewayOf $a
+    if (-not $gw) { Step 'lan' 'bad' 'เราท์เตอร์' 'ไม่พบ Gateway ของสาย LAN (ยังไม่ได้ IP)'; $global:Res.fail++; return }
+    $ms = @(); $lost = 0
+    for ($i = 0; $i -lt 10; $i++) {
+        $x = Test-Host $gw $null 1000
+        if ($x) { $ms += $x.Ms } else { $lost++ }
+        Start-Sleep -Milliseconds 150
+    }
+    if ($ms.Count -eq 0) { Step 'lan' 'bad' "ปิงเราท์เตอร์ $gw" 'ไม่ตอบเลย'; $global:Res.fail++; return }
+    $avg = [int][Math]::Round(($ms | Measure-Object -Average).Average); $mx = ($ms | Measure-Object -Maximum).Maximum
+    $st = if ($lost -eq 0 -and $avg -le 3) { 'ok' } else { 'warn' }
+    Step 'lan' $st "ปิงเราท์เตอร์ $gw" "เฉลี่ย $avg ms สูงสุด $mx ms หาย $lost/10 (สาย LAN ปกติควร 1-2 ms และไม่หาย)"; $global:Res.ok++
+}
+
+function Need-Wifi {
+    $a = Get-TargetAdapter
+    if (-not $a) { $m = Get-LinkMode; throw $(if ($m -eq 'lan') { 'ไม่พบการ์ด LAN ในเครื่องนี้' } elseif ($m -eq 'wifi') { 'ไม่พบการ์ด Wi-Fi ในเครื่องนี้' } else { 'ไม่พบการ์ด Wi-Fi หรือ LAN ในเครื่องนี้' }) }
+    return $a
+}
+
+function Get-IfaceKey {
+    $a = Need-Wifi
+    return "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$($a.InterfaceGuid)"
+}
+
+# ---------- DNS / IP ----------
+function Flush-Dns { Clear-DnsClientCache; Log '✔ ล้างแคช DNS แล้ว' }
+
+function Set-Dns($servers, $label) {
+    $a = Need-Wifi
+    Set-DnsClientServerAddress -InterfaceIndex $a.ifIndex -ServerAddresses $servers
+    Log "✔ ตั้ง DNS = $label ($($servers -join ', ')) บน $($a.Name)"
+    Flush-Dns
+}
+
+function Reset-DnsAuto {
+    $a = Need-Wifi
+    Set-DnsClientServerAddress -InterfaceIndex $a.ifIndex -ResetServerAddresses
+    Log "✔ คืนค่า DNS เป็นอัตโนมัติ (จากเราท์เตอร์/ISP) บน $($a.Name)"
+    Flush-Dns
+}
+
+function Enable-Doh($ip, $template) {
+    if (-not (Get-Command Add-DnsClientDohServerAddress -ErrorAction SilentlyContinue)) {
+        Step 'doh' 'skip' "DoH $ip" 'ระบบนี้ไม่รองรับ DNS over HTTPS (ต้องใช้ Windows 11 หรือ Windows 10 รุ่นใหม่)'; $global:Res.skip++; return
+    }
+    $ex = $null
+    try { $ex = Get-DnsClientDohServerAddress -ServerAddress $ip -ErrorAction Stop } catch {}
+    try {
+        if ($ex) { Set-DnsClientDohServerAddress -ServerAddress $ip -DohTemplate $template -AllowFallbackToUdp $true -AutoUpgrade $true -ErrorAction Stop }
+        else { Add-DnsClientDohServerAddress -ServerAddress $ip -DohTemplate $template -AllowFallbackToUdp $true -AutoUpgrade $true -ErrorAction Stop }
+        Step 'doh' 'ok' "DoH $ip" 'ลงทะเบียนแล้ว'; $global:Res.ok++
+    } catch { Step 'doh' 'bad' "DoH $ip" $_.Exception.Message; $global:Res.fail++ }
+}
+
+function Renew-Ip {
+    $a = Need-Wifi
+    if ($a.Status -ne 'Up') { Step 'ip' 'skip' 'ขอ IP ใหม่' 'การ์ด Wi-Fi ยังไม่เชื่อมต่อ จึงไม่มี IP ให้ต่ออายุ'; $global:Res.skip++; return }
+    $ifc = Get-NetIPInterface -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue
+    if ($ifc -and $ifc.Dhcp -ne 'Enabled') { Step 'ip' 'skip' 'ขอ IP ใหม่' 'เครื่องตั้ง IP ตายตัวอยู่ (ไม่ใช้ DHCP) ใช้ปุ่ม "กลับเป็นอัตโนมัติ" ในหน้า IPv4 ก่อน'; $global:Res.skip++; return }
+    Log '… ขอ IP ใหม่ (อาจหลุดสั้นๆ)'
+    Run-Native 'ipconfig' @('/release', $a.Name)
+    Run-Native 'ipconfig' @('/renew', $a.Name)
+    $code = $global:NativeExit
+    if ($code -eq 0 -and (Wait-Ipv4 $a 15)) { Step 'ip' 'ok' 'ขอ IP ใหม่'; $global:Res.ok++ }
+    else { Step 'ip' 'bad' 'ขอ IP ใหม่' 'ยังไม่ได้ IP จากเราท์เตอร์'; $global:Res.fail++ }
+}
+
+function Clear-NetCaches {
+    Clear-DnsClientCache
+    Run-Native 'netsh' @('int', 'ip', 'delete', 'arpcache')
+    Run-Native 'nbtstat' @('-R')
+    Log '✔ ล้างแคช DNS / ARP / NetBIOS แล้ว'
+}
+
+function Restart-Wifi {
+    $a = Need-Wifi
+    $wd = if (Test-IsLan $a) { 'LAN' } else { 'Wi-Fi' }
+    Log "… รีสตาร์ท $($a.Name) (รอสักครู่)"
+    Restart-NetAdapter -Name $a.Name -Confirm:$false -ErrorAction Stop
+    for ($i = 0; $i -lt 25; $i++) {
+        Start-Sleep -Seconds 1
+        if ((Get-NetAdapter -Name $a.Name).Status -eq 'Up') { break }
+    }
+    if ((Get-NetAdapter -Name $a.Name).Status -ne 'Up') { Step 'wifi' 'bad' "รีสตาร์ทการ์ด $wd" 'การ์ดไม่กลับมาทำงาน ลองปิด-เปิดการ์ดเอง'; $global:Res.fail++; return }
+    Log "… รอเชื่อมต่อ $wd และรับ IP"
+    if (Wait-Ipv4 $a 25) { Step 'wifi' 'ok' "รีสตาร์ทการ์ด $wd" 'เชื่อมต่อกลับแล้ว'; $global:Res.ok++ }
+    else { Step 'wifi' 'warn' "รีสตาร์ทการ์ด $wd" 'การ์ดกลับมาแล้วแต่ยังไม่ได้ IP (ยังไม่เชื่อมต่อ) รอสักครู่หรือเชื่อมต่อเอง'; $global:Res.ok++ }
+}
+
+function Restart-WlanSvc {
+    Restart-Service -Name WlanSvc -Force -ErrorAction Stop
+    Step 'wlan' 'ok' 'รีสตาร์ทบริการ WLAN AutoConfig'; $global:Res.ok++
+}
+
+function Reset-Stack {
+    Log '… รีเซ็ต Winsock / TCP-IP / พร็อกซี WinHTTP'
+    Run-Native 'netsh' @('winsock', 'reset')
+    Run-Native 'netsh' @('int', 'ip', 'reset')
+    if ($global:NativeExit -ne 0) { Log 'ℹ บางรายการรีเซ็ตไม่ได้ทันที (Access is denied) เป็นเรื่องปกติ จะมีผลหลังรีสตาร์ทเครื่อง' }
+    Run-Native 'netsh' @('winhttp', 'reset', 'proxy')
+    Flush-Dns
+    Log '✔ เสร็จแล้ว  ** ต้องรีสตาร์ทเครื่องเพื่อให้มีผล **'
+}
+
+# ---------- พลังงานการ์ด Wi-Fi ----------
+$global:PwrSub = '19cbb8fa-5279-450e-9fac-8a3d5fedd0c1'
+$global:PwrSet = '12bbebe6-58d6-4636-95bb-3217ef867c03'
+
+function Get-PowerObjs {
+    $a = Need-Wifi
+    return @(Get-CimInstance -Namespace root\wmi -ClassName MSPower_DeviceEnable -ErrorAction SilentlyContinue | Where-Object { $_.InstanceName -like "$($a.PnPDeviceID)*" })
+}
+function Get-AdapterClassKey {
+    $a = Need-Wifi
+    $base = 'HKLM:\SYSTEM\CurrentControlSet\Control\Class\{4d36e972-e325-11ce-bfc1-08002be10318}'
+    foreach ($k in (Get-ChildItem $base -ErrorAction SilentlyContinue)) {
+        $id = (Get-ItemProperty -Path $k.PSPath -Name NetCfgInstanceId -ErrorAction SilentlyContinue).NetCfgInstanceId
+        if ($id -eq $a.InterfaceGuid) { return $k.PSPath }
+    }
+    return $null
+}
+function Set-AdapterPowerSave($enable) {
+    $objs = Get-PowerObjs
+    if ($objs.Count -gt 0) {
+        foreach ($o in $objs) { $o.Enable = $enable; Set-CimInstance -InputObject $o -ErrorAction Stop }
+        return
+    }
+    $k = Get-AdapterClassKey
+    if (-not $k) { throw 'ไม่รองรับ: ไดรเวอร์การ์ดไม่เปิดให้ตั้งค่า Power Management' }
+    if ($enable) { Remove-ItemProperty -Path $k -Name PnPCapabilities -ErrorAction SilentlyContinue }
+    else { New-ItemProperty -Path $k -Name PnPCapabilities -Value 24 -PropertyType DWord -Force -ErrorAction Stop | Out-Null }
+    Log '   (ตั้งผ่าน registry ของไดรเวอร์ ต้องรีสตาร์ทการ์ด Wi-Fi หรือเครื่องจึงจะมีผล)'
+}
+
+# ---------- ตั้งค่าไดรเวอร์การ์ด ----------
+function Get-DriverWants {
+    if (Test-IsLan (Get-TargetAdapter)) {
+        return @(
+            @{ N = 'Green Ethernet';             V = '^Disabled' },
+            @{ N = 'Energy Efficient Ethernet';  V = '^Disabled' },
+            @{ N = 'Energy-Efficient Ethernet';  V = '^Disabled' },
+            @{ N = 'Advanced EEE';               V = '^Disabled' },
+            @{ N = 'Ultra Low Power';            V = '^Disabled' },
+            @{ N = 'Power Saving Mode';          V = '^Disabled' },
+            @{ N = 'Gigabit Lite';               V = '^Disabled' },
+            @{ N = 'Flow Control';               V = '^Disabled' },
+            @{ N = 'Speed & Duplex';             V = 'Auto' }
+        )
+    }
+    return @(
+        @{ N = 'Roaming Aggressiveness'; V = '^(1\.\s*)?Lowest' },
+        @{ N = 'Throughput Booster';     V = '^Enabled' },
+        @{ N = 'U-APSD';                 V = '^Disabled' },
+        @{ N = 'Transmit Power';         V = 'Highest' },
+        @{ N = 'MIMO Power Save';        V = 'No SMPS' },
+        @{ N = 'Packet Coalescing';      V = '^Disabled' },
+        @{ N = 'Sleep on WoWLAN';        V = '^Disabled' },
+        @{ N = 'Fat Channel Intolerant'; V = '^Disabled' },
+        @{ N = 'Channel Width for 5';    V = 'Auto' }
+    )
+}
+
+# คืน $true ถ้ามีค่าที่ถูกเปลี่ยนจริง
+function Apply-DriverRecommended([bool]$restart) {
+    $a = Need-Wifi
+    $props = @(Get-NetAdapterAdvancedProperty -Name $a.Name -ErrorAction SilentlyContinue)
+    if ($props.Count -eq 0) { Step 'driver' 'skip' 'ตั้งค่าไดรเวอร์การ์ด' 'ไดรเวอร์การ์ดนี้ไม่เปิดตัวเลือกให้ปรับ'; $global:Res.skip++; return $false }
+    $changed = 0; $match = 0
+    foreach ($w in (Get-DriverWants)) {
+        $p = $props | Where-Object { $_.DisplayName -like "*$($w.N)*" } | Select-Object -First 1
+        if (-not $p) { continue }
+        $val = $p.ValidDisplayValues | Where-Object { $_ -match $w.V } | Select-Object -First 1
+        if (-not $val) { continue }
+        $match++
+        if ($p.DisplayValue -eq $val) { Log "• $($p.DisplayName) = $val (ตั้งไว้แล้ว)"; continue }
+        try {
+            Set-NetAdapterAdvancedProperty -Name $a.Name -DisplayName $p.DisplayName -DisplayValue $val -NoRestart -ErrorAction Stop
+            Step 'driver' 'ok' $p.DisplayName $val; $global:Res.ok++; $changed++
+        } catch { Step 'driver' 'bad' $p.DisplayName $_.Exception.Message; $global:Res.fail++ }
+    }
+    if ($match -eq 0) { Log 'ℹ ไดรเวอร์การ์ดนี้ไม่มีตัวเลือกที่ตรงกับค่าแนะนำ (แต่ละยี่ห้อชื่อไม่เหมือนกัน) — ไปหน้า "ตั้งค่าการ์ด" เพื่อปรับตัวเลือกที่การ์ดมีได้ทุกตัว'; $global:Res.skip++; return $false }
+    if ($changed -eq 0) { Log 'ℹ ค่าไดรเวอร์ตรงกับที่แนะนำอยู่แล้ว'; return $false }
+    if ($restart) { Restart-Wifi }
+    return $true
+}
+
+# ---------- วินิจฉัย ----------
+function Show-Conn {
+    Log '== สถานะการเชื่อมต่อ Wi-Fi =='
+    foreach ($l in (Get-Native 'netsh' @('wlan', 'show', 'interfaces'))) { if ($l.Trim()) { Log "   $l" } }
+    Log 'เคล็ดลับ: Signal ต่ำกว่า ~60% หรือ Receive/Transmit rate ต่ำมาก = ปัญหาอยู่ที่สัญญาณ ให้ขยับเข้าใกล้เราท์เตอร์'
+}
+
+function Scan-Channels {
+    Log '== สแกนเครือข่ายรอบข้าง =='
+    $out = Get-Native 'netsh' @('wlan', 'show', 'networks', 'mode=bssid')
+    $nets = New-Object System.Collections.ArrayList
+    $ssid = ''; $bssid = ''; $sig = 0; $band = ''
+    foreach ($l in $out) {
+        if ($l -match '^\s*SSID\s+\d+\s*:\s*(.*?)\s*$') { $ssid = $Matches[1]; if (-not $ssid) { $ssid = '(ซ่อนชื่อ)' } }
+        elseif ($l -match '^\s*BSSID\s+\d+\s*:\s*(\S+)') { $bssid = $Matches[1]; $sig = 0; $band = '' }
+        elseif ($l -match '^\s*Signal\s*:\s*(\d+)') { $sig = [int]$Matches[1] }
+        elseif ($l -match '^\s*Band\s*:\s*(\S+)') { $band = $Matches[1] }
+        elseif ($l -match '^\s*Channel\s*:\s*(\d+)') {
+            $c = [int]$Matches[1]
+            $b = if ($band) { $band } elseif ($c -le 14) { '2.4' } else { '5' }
+            [void]$nets.Add(@{ Ssid = $ssid; Bssid = $bssid; Sig = $sig; Ch = $c; Band = $b })
+        }
+    }
+    if ($nets.Count -eq 0) {
+        Log 'อ่านช่องสัญญาณไม่ได้ (อาจเพราะภาษาของระบบ หรือยังไม่เปิดตำแหน่งที่ตั้งของ Windows) ผลดิบ:'
+        foreach ($l in $out) { if ($l.Trim()) { Log "   $l" } }
+        return
+    }
+    $w = Get-WlanState
+    Emit 'CUR' @("$($w.Ssid)", "$($w.Channel)", "$($w.Signal)")
+    foreach ($n in $nets) { Emit 'NET' @($n.Ssid, $n.Bssid, $n.Sig, $n.Ch, $n.Band) }
+    $others = @($nets | Where-Object { $_.Ssid -ne $w.Ssid })
+    function Score($list, $c, $wide) {
+        $t = 0.0
+        foreach ($n in $list) { $d = [math]::Abs($n.Ch - $c); if ($d -lt $wide) { $t += ($n.Sig / 100.0) * (1 - $d / $wide) } }
+        return [math]::Round($t, 2)
+    }
+    $n24 = @($others | Where-Object { $_.Ch -le 14 -and $_.Band -match '2' })
+    $best = 1; $bs = 999
+    foreach ($c in 1, 6, 11) { $sc = Score $n24 $c 5; if ($sc -lt $bs) { $bs = $sc; $best = $c } }
+    $curS = ''; if ($w.Channel -and $w.Channel -le 14) { $curS = Score $n24 $w.Channel 5 }
+    Emit 'CHREC' @('2.4', $best, $bs, $(if ($w.Channel -and $w.Channel -le 14) { $w.Channel } else { '' }), $curS)
+    Log ("→ ย่าน 2.4GHz: แนะนำช่อง $best (รบกวนจากเครือข่ายอื่น = $bs)" + $(if ($curS -ne '') { " ตอนนี้ใช้ช่อง $($w.Channel) (= $curS)" } else { '' }))
+    $n5 = @($others | Where-Object { $_.Ch -gt 14 -and $_.Band -match '5' })
+    if ($n5.Count -gt 0 -or ($w.Channel -and $w.Channel -gt 14)) {
+        $best5 = 36; $bs5 = 999
+        foreach ($c in 36, 40, 44, 48, 149, 153, 157, 161) { $sc = Score $n5 $c 1; if ($sc -lt $bs5) { $bs5 = $sc; $best5 = $c } }
+        $cur5 = ''; if ($w.Channel -and $w.Channel -gt 14) { $cur5 = Score $n5 $w.Channel 1 }
+        Emit 'CHREC' @('5', $best5, $bs5, $(if ($w.Channel -and $w.Channel -gt 14) { $w.Channel } else { '' }), $cur5)
+        Log "→ ย่าน 5GHz: แนะนำช่อง $best5 (เลือกจากช่องที่ไม่ต้องหลบเรดาร์)"
+    }
+    Log 'การเปลี่ยนช่องต้องไปตั้งที่หน้าเว็บของเราท์เตอร์ (ไม่สามารถตั้งจากคอมได้)'
+}
+
+function Test-Ping {
+    $a = Need-Wifi
+    $gw = $null
+    try { $gw = (Get-NetIPConfiguration -InterfaceIndex $a.ifIndex).IPv4DefaultGateway.NextHop } catch {}
+    $targets = @(
+        @{ N = 'เราท์เตอร์ (gateway)'; H = $gw },
+        @{ N = 'Cloudflare'; H = '1.1.1.1' },
+        @{ N = 'Google'; H = '8.8.8.8' }
+    )
+    foreach ($t in $targets) {
+        if (-not $t.H) { continue }
+        Log "→ $($t.N) [$($t.H)]"
+        $r = Get-Native 'ping' @('-n', '5', $t.H)
+        foreach ($l in ($r | Select-Object -Last 3)) { if ($l.Trim()) { Log "   $l" } }
+    }
+    Log 'อ่านผล: ping ไปเราท์เตอร์สูง/แกว่ง = ปัญหาที่สัญญาณ Wi-Fi | ไปเราท์เตอร์ต่ำแต่ปลายทางสูง = ปัญหาที่ ISP'
+}
+
+function Test-Speed {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    $ProgressPreference = 'SilentlyContinue'
+    $tmp = Join-Path $env:TEMP 'wb_speed.bin'
+    Log '… ทดสอบดาวน์โหลด 25 MB จาก Cloudflare (หน้าต่างอาจค้างชั่วคราว)'
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    Invoke-WebRequest -Uri 'https://speed.cloudflare.com/__down?bytes=25000000' -OutFile $tmp -UseBasicParsing -TimeoutSec 90
+    $sw.Stop()
+    Remove-Item $tmp -Force -ErrorAction SilentlyContinue
+    $mbps = [math]::Round((25000000 * 8 / 1000000) / $sw.Elapsed.TotalSeconds, 1)
+    Log "✔ ความเร็วดาวน์โหลดประมาณ $mbps Mbps (ใช้เวลา $([math]::Round($sw.Elapsed.TotalSeconds,1)) วินาที)"
+}
+
+function Test-DnsSpeed {
+    Log '== เทียบความเร็ว DNS (อาจใช้เวลา 20-40 วินาที) =='
+    $domains = 'google.com', 'facebook.com', 'youtube.com', 'wikipedia.org', 'line.me', 'shopee.co.th', 'lazada.co.th', 'sanook.com'
+    $servers = @(
+        @{ N = 'DNS ปัจจุบัน'; S = $null },
+        @{ N = 'Cloudflare 1.1.1.1'; S = '1.1.1.1' },
+        @{ N = 'Google 8.8.8.8'; S = '8.8.8.8' },
+        @{ N = 'Quad9 9.9.9.9'; S = '9.9.9.9' }
+    )
+    $res = @()
+    foreach ($sv in $servers) {
+        if (-not $sv.S) { Clear-DnsClientCache }
+        $times = @()
+        foreach ($d in $domains) {
+            try {
+                $t = Measure-Command {
+                    if ($sv.S) { Resolve-DnsName $d -Server $sv.S -Type A -DnsOnly -ErrorAction Stop | Out-Null }
+                    else { Resolve-DnsName $d -Type A -DnsOnly -NoHostsFile -ErrorAction Stop | Out-Null }
+                }
+                $times += $t.TotalMilliseconds
+            } catch {}
+        }
+        if ($times.Count -gt 0) {
+            $avg = [math]::Round(($times | Measure-Object -Average).Average, 0)
+            $res += [pscustomobject]@{ Name = $sv.N; Avg = $avg; Ok = $times.Count }
+        } else { Log "   $($sv.N): ใช้ไม่ได้/ไม่ตอบสนอง" }
+    }
+    foreach ($r in ($res | Sort-Object Avg)) { Log ("   {0,-22} เฉลี่ย {1,5} ms  ({2}/{3} สำเร็จ)" -f $r.Name, $r.Avg, $r.Ok, $domains.Count) }
+    if ($res.Count -gt 0) { Log ("→ เร็วสุดในรอบนี้: " + (($res | Sort-Object Avg | Select-Object -First 1).Name)) }
+}
+
+function Show-Proxy {
+    Log '== สถานะพร็อกซี =='
+    $ie = Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Internet Settings'
+    Log "   ProxyEnable=$($ie.ProxyEnable)  ProxyServer=$($ie.ProxyServer)  AutoConfigURL=$($ie.AutoConfigURL)"
+    foreach ($l in (Get-Native 'netsh' @('winhttp', 'show', 'proxy'))) { if ($l.Trim()) { Log "   $l" } }
+    Log 'ถ้าเห็นพร็อกซีที่ไม่ได้ตั้งเอง อาจเป็นสาเหตุที่เน็ตช้า (ถ้าอยู่ในเครือข่ายองค์กรอย่าเพิ่งลบ)'
+}
+
+function Show-AdapterInfo {
+    $a = Need-Wifi
+    Log '== ข้อมูลการ์ด Wi-Fi =='
+    $s = Get-NetAdapter -Name $a.Name | Format-List Name, InterfaceDescription, Status, LinkSpeed, MacAddress, DriverVersionString, DriverDate | Out-String
+    foreach ($l in ($s -split "`r?`n")) { if ($l.Trim()) { Log "   $l" } }
+    Log 'ถ้าไดรเวอร์เก่ามาก ลองอัปเดตจากเว็บผู้ผลิต (Intel/Realtek/MediaTek หรือยี่ห้อโน้ตบุ๊ก)'
+}
+
+function Show-WlanReport {
+    Log '… สร้างรายงาน WLAN (ใช้เวลาสักครู่)'
+    Run-Native 'netsh' @('wlan', 'show', 'wlanreport')
+    $f = 'C:\ProgramData\Microsoft\Windows\WlanReport\wlan-report-latest.html'
+    if (Test-Path $f) { Start-Process $f; Log '✔ เปิดรายงานในเบราว์เซอร์แล้ว' }
+}
+
+# ---------- IPv4: ตั้งอัตโนมัติ / ตรวจ / หา IP ที่เหมาะ ----------
+$global:RecIp = $null; $global:RecPrefix = 24; $global:RecGw = $null
+
+function Get-IpClass($ip) {
+    if ($ip -match '^10\.' -or $ip -match '^192\.168\.' -or $ip -match '^172\.(1[6-9]|2\d|3[01])\.') { return 'private' }
+    if ($ip -match '^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.') { return 'cgnat' }
+    if ($ip -match '^169\.254\.') { return 'apipa' }
+    return 'public'
+}
+
+function Get-Ipv4Ctx {
+    $a = Need-Wifi
+    $all = @(Get-NetIPAddress -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue)
+    $good = $all | Where-Object { $_.IPAddress -notlike '169.254.*' } | Select-Object -First 1
+    $gw = $null
+    try { $gw = (Get-NetIPConfiguration -InterfaceIndex $a.ifIndex).IPv4DefaultGateway.NextHop } catch {}
+    return @{ Adapter = $a; All = $all; Ip = $good; Gateway = $gw }
+}
+
+function Set-Ipv4Auto {
+    $a = Need-Wifi
+    Log "== ตั้ง IPv4 เป็นอัตโนมัติ (DHCP) บน $($a.Name) =="
+    Set-NetIPInterface -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -Dhcp Enabled
+    Get-NetIPAddress -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.PrefixOrigin -eq 'Manual' } | Remove-NetIPAddress -Confirm:$false
+    Get-NetRoute -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Where-Object { $_.Protocol -eq 'NetMgmt' } | Remove-NetRoute -Confirm:$false
+    Set-DnsClientServerAddress -InterfaceIndex $a.ifIndex -ResetServerAddresses
+    Log '✔ ตั้ง IP และ DNS เป็นอัตโนมัติแล้ว กำลังขอ IP ใหม่จากเราท์เตอร์…'
+    Renew-Ip
+    $got = $null
+    for ($i = 0; $i -lt 20; $i++) {
+        Start-Sleep -Seconds 1
+        $got = Get-NetIPAddress -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notlike '169.254.*' -and $_.PrefixOrigin -eq 'Dhcp' }
+        if ($got) { break }
+    }
+    if ($got) { Log '✔ ได้รับ IP จากเราท์เตอร์แล้ว' } else { Log '⚠ ยังไม่ได้ IP ภายใน 20 วินาที ลองกด "รีสตาร์ทการ์ด Wi-Fi" ในหน้าโหมดด่วน' }
+}
+
+function Check-Ipv4 {
+    $c = Get-Ipv4Ctx
+    $a = $c.Adapter
+    Log "== ตรวจ IPv4 ของ $($a.Name) =="
+    if (-not $c.Ip) {
+        if ($c.All.Count -gt 0) { Log '✘ ได้ IP แบบ 169.254.x.x (APIPA) แปลว่าไม่ได้รับ IP จากเราท์เตอร์ ลองรีสตาร์ท Wi-Fi หรือเราท์เตอร์' }
+        else { Log '✘ ไม่มี IPv4 (ยังไม่ได้เชื่อมต่อ Wi-Fi?)' }
+        return
+    }
+    $ip = $c.Ip
+    $cfg = Get-CimInstance Win32_NetworkAdapterConfiguration -Filter "InterfaceIndex=$($a.ifIndex)"
+    $mode = if ($ip.PrefixOrigin -eq 'Dhcp') { 'อัตโนมัติ (DHCP)' } else { 'กำหนดเอง (Static)' }
+    Log "   IP ของเครื่อง : $($ip.IPAddress) /$($ip.PrefixLength)   วิธีได้ IP: $mode"
+    Log "   Gateway       : $($c.Gateway)"
+    if ($cfg -and $cfg.DHCPEnabled) { Log "   DHCP server   : $($cfg.DHCPServer)   ต่ออายุ: $($cfg.DHCPLeaseObtained) → $($cfg.DHCPLeaseExpires)" }
+
+    $problems = 0
+    if ("$($ip.AddressState)" -eq 'Duplicate') { Log '✘ IP ซ้ำกับอุปกรณ์อื่น (IP conflict) กด "ตั้งเป็นอัตโนมัติ" เพื่อขอ IP ใหม่'; $problems++ }
+    $cls = Get-IpClass $ip.IPAddress
+    if ($cls -eq 'private') { Log '✔ เป็น IP ภายในบ้านตามปกติ' }
+    elseif ($cls -eq 'cgnat') { Log 'ℹ เป็นช่วง 100.64.x.x (CGNAT ของผู้ให้บริการ) พบได้ในบางเครือข่าย' }
+    else { Log 'ℹ ได้ IP สาธารณะตรงๆ แปลว่าอาจต่อกับโมเด็มโดยตรง ไม่ผ่านเราท์เตอร์' }
+    if ($ip.PrefixOrigin -ne 'Dhcp' -and -not $c.Gateway) { Log '✘ ตั้ง IP เองแต่ไม่มี Gateway เน็ตจะออกไม่ได้'; $problems++ }
+
+    if ($c.Gateway) {
+        $txt = (Get-Native 'ping' @('-n', '5', '-w', '1000', $c.Gateway)) -join ' '
+        if ($txt -match 'Lost = (\d+)') {
+            $lost = [int]$Matches[1]
+            $avg = $null
+            if ($txt -match 'Average = (\d+)ms') { $avg = [int]$Matches[1] }
+            Log "   ping เราท์เตอร์: เฉลี่ย $avg ms, หาย $lost/5"
+            if ($lost -ge 1 -or ($avg -ne $null -and $avg -gt 20)) { Log '⚠ ลิงก์ไปเราท์เตอร์ไม่นิ่ง ปัญหามักอยู่ที่สัญญาณ Wi-Fi ไม่ใช่เลข IP'; $problems++ }
+            else { Log '✔ ลิงก์ไปเราท์เตอร์ดี' }
+        } else { Log '   (อ่านผล ping ไม่ได้ อาจเพราะภาษาของระบบ)' }
+    }
+
+    Log '… ตรวจเส้นทางออกเน็ต (หา NAT ซ้อน)'
+    $hops = @()
+    foreach ($l in (Get-Native 'tracert' @('-d', '-h', '3', '-w', '700', '1.1.1.1'))) {
+        if ($l -match '^\s*([1-3])\s+.*?(\d{1,3}(?:\.\d{1,3}){3})\s*$') { $hops += $Matches[2] }
+    }
+    $priv = @($hops | Where-Object { (Get-IpClass $_) -eq 'private' }).Count
+    if ($priv -ge 2) { Log '⚠ เส้นทางผ่าน IP ภายใน 2 ชั้นขึ้นไป อาจมี NAT ซ้อน (โมเด็ม + เราท์เตอร์ต่างทำ NAT) ทำให้ ping สูงขึ้นเล็กน้อยและเกมบางเกม/ฟอร์เวิร์ดพอร์ตมีปัญหา แก้ที่โมเด็มด้วยการตั้ง Bridge Mode'; $problems++ }
+    else { Log '✔ ไม่พบสัญญาณ NAT ซ้อน' }
+
+    if ($problems -eq 0) { Log 'สรุป: IP ของคุณปกติดี ใช้แบบอัตโนมัติต่อไปได้เลย' }
+    else { Log "สรุป: พบข้อสังเกต $problems ข้อ ดูข้อความด้านบน" }
+}
+
+function Scan-Ipv4 {
+    $c = Get-Ipv4Ctx
+    if (-not $c.Ip) { Log '✘ ยังไม่มี IPv4 ที่ใช้งานได้'; return }
+    $a = $c.Adapter
+    $my = $c.Ip.IPAddress
+    $o = $my.Split('.')
+    $base = "$($o[0]).$($o[1]).$($o[2])"
+    Log "== สแกนวง $base.0/24 เพื่อหา IP ที่ว่าง (ประมาณ 5-15 วินาที) =="
+    $tasks = @()
+    foreach ($i in 1..254) {
+        $p = New-Object System.Net.NetworkInformation.Ping
+        $tasks += $p.SendPingAsync("$base.$i", 800)
+    }
+    try { [void][System.Threading.Tasks.Task]::WaitAll([System.Threading.Tasks.Task[]]$tasks, 20000) } catch {}
+    $used = New-Object 'System.Collections.Generic.HashSet[int]'
+    for ($k = 0; $k -lt 254; $k++) {
+        $t = $tasks[$k]
+        if ($t.IsCompleted -and -not $t.IsFaulted -and -not $t.IsCanceled -and "$($t.Result.Status)" -eq 'Success') { [void]$used.Add($k + 1) }
+    }
+    $nb = Get-NetNeighbor -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -like "$base.*" -and ("$($_.State)" -notin 'Unreachable', 'Incomplete') }
+    foreach ($n in $nb) { $v = [int]($n.IPAddress.Split('.')[3]); if ($v -ge 1 -and $v -le 254) { [void]$used.Add($v) } }
+    [void]$used.Add([int]$o[3])
+    if ($c.Gateway -and ($c.Gateway -like "$base.*")) { [void]$used.Add([int]($c.Gateway.Split('.')[3])) }
+
+    Log "พบ IP ที่มีอุปกรณ์ใช้อยู่ $($used.Count) ตัว  |  ว่างประมาณ $(254 - $used.Count) ตัว"
+    Log ("   ใช้อยู่: " + ((($used | Sort-Object) | ForEach-Object { "$base.$_" }) -join ', '))
+
+    $range = 200..250
+    $cands = @(foreach ($n in $range) { if (-not $used.Contains($n)) { $d = 254; foreach ($u in $used) { $x = [math]::Abs($u - $n); if ($x -lt $d) { $d = $x } }; [pscustomobject]@{ N = $n; D = $d } } })
+    if ($cands.Count -eq 0) {
+        $cands = @(foreach ($n in 2..254) { if (-not $used.Contains($n)) { $d = 254; foreach ($u in $used) { $x = [math]::Abs($u - $n); if ($x -lt $d) { $d = $x } }; [pscustomobject]@{ N = $n; D = $d } } })
+    }
+    if ($cands.Count -eq 0) { Log '✘ ไม่พบ IP ว่างในวงนี้'; return }
+    $top = @($cands | Sort-Object @{ Expression = 'D'; Descending = $true }, @{ Expression = 'N'; Descending = $false } | Select-Object -First 3)
+    $global:RecIp = "$base.$($top[0].N)"
+    $global:RecPrefix = $c.Ip.PrefixLength
+    $global:RecGw = $c.Gateway
+    Log '→ IP ที่แนะนำ (อยู่ห่างจากอุปกรณ์อื่นมากที่สุด จึงโอกาสชนกับ DHCP ต่ำ):'
+    foreach ($t in $top) { Log "   $base.$($t.N)   (ห่างจากอุปกรณ์ที่ใกล้สุด $($t.D) เลข)" }
+    Log 'ข้อเท็จจริง: เลข IP ไม่ได้ทำให้เน็ตเร็วขึ้น ใช้ "อัตโนมัติ" ดีที่สุดสำหรับคนส่วนใหญ่'
+    Log 'ใช้ IP ตายตัวเฉพาะเมื่อจำเป็น เช่น ทำเซิร์ฟเวอร์/กล้อง/ฟอร์เวิร์ดพอร์ต และตั้งนอกช่วงที่เราท์เตอร์แจก (ผมเดาช่วงแจกจากอุปกรณ์ที่พบเท่านั้น ถ้าชนกันให้กลับไปใช้อัตโนมัติ)'
+}
+
+# ---------- เครื่องมือ ----------
+function Open-Regedit($key) {
+    $p = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Applets\Regedit'
+    if (-not (Test-Path $p)) { New-Item -Path $p -Force | Out-Null }
+    Set-ItemProperty -Path $p -Name LastKey -Value $key
+    Start-Process regedit.exe
+    Log "✔ เปิด regedit ที่ $key (ถ้า regedit เปิดอยู่แล้ว ให้ปิดแล้วกดใหม่)"
+}
+
+function Open-Gpedit {
+    if (Test-Path "$env:windir\System32\gpedit.msc") { Start-Process gpedit.msc; Log '✔ เปิด gpedit.msc แล้ว' }
+    else { Log 'ℹ Windows รุ่น Home ไม่มี gpedit.msc แต่โปรแกรมนี้เขียนค่านโยบายเข้า registry โดยตรง ใช้หน้า "ปรับแต่งขั้นสูง" ได้เหมือนกัน' }
+}
+
+function New-RestorePoint {
+    try {
+        Enable-ComputerRestore -Drive "$env:SystemDrive\" -ErrorAction SilentlyContinue
+        Checkpoint-Computer -Description 'WiFi Booster' -RestorePointType MODIFY_SETTINGS -ErrorAction Stop
+        Log '✔ สร้างจุดคืนค่าระบบ (System Restore Point) แล้ว'
+    } catch { Log "ℹ สร้างจุดคืนค่าไม่ได้: $($_.Exception.Message) (Windows จำกัดให้สร้างได้ 1 ครั้งต่อ 24 ชม. หรืออาจยังไม่เปิด System Protection)" }
+}
+
+function Restore-Backup {
+    $last = Get-ChildItem $global:BackupRoot -Directory -ErrorAction SilentlyContinue | Sort-Object Name -Descending | Select-Object -First 1
+    if (-not $last) { Log 'ยังไม่มีไฟล์สำรอง'; return }
+    Log "== นำค่าสำรองล่าสุดกลับ: $($last.Name) =="
+    foreach ($f in (Get-ChildItem $last.FullName -Filter *.reg)) {
+        foreach ($l in (Get-Native 'reg.exe' @('import', $f.FullName))) { if ($l.Trim()) { Log "   $l" } }
+    }
+    Log 'หมายเหตุ: ค่าที่เพิ่งถูกสร้างใหม่ (ไม่เคยมีมาก่อน) จะไม่ถูกลบด้วยวิธีนี้ ให้ใช้ปุ่ม "ยกเลิก" ในหน้าปรับแต่งขั้นสูงแทน'
+}
+
+# =====================================================================
+#  ระบบ Tweak (netsh / registry / group policy)
+# =====================================================================
+$global:Tweaks = New-Object System.Collections.ArrayList
+
+function Add-Tweak($id, $group, $name, $risk, $desc, $reg, $apply, $revert, $check) {
+    [void]$global:Tweaks.Add(@{ Id = $id; Group = $group; Name = $name; Risk = $risk; Desc = $desc; Reg = $reg; Apply = $apply; Revert = $revert; Check = $check })
+}
+function New-RegVal($path, $name, $val, $def) { return @{ Path = $path; Name = $name; Value = $val; Default = $def } }
+
+function Apply-Tweak($t) {
+    if ($t.Reg) {
+        foreach ($r in $t.Reg) {
+            if (-not (Test-Path -Path $r.Path)) { New-Item -Path $r.Path -Force -ErrorAction Stop | Out-Null }
+            New-ItemProperty -Path $r.Path -Name $r.Name -Value $r.Value -PropertyType DWord -Force -ErrorAction Stop | Out-Null
+        }
+    }
+    if ($t.Apply) { & $t.Apply }
+}
+
+function Revert-Tweak($t) {
+    if ($t.Reg) {
+        foreach ($r in $t.Reg) {
+            if ($null -eq $r.Default) { Remove-ItemProperty -Path $r.Path -Name $r.Name -ErrorAction SilentlyContinue }
+            else {
+                if (-not (Test-Path -Path $r.Path)) { New-Item -Path $r.Path -Force | Out-Null }
+                New-ItemProperty -Path $r.Path -Name $r.Name -Value $r.Default -PropertyType DWord -Force | Out-Null
+            }
+        }
+    }
+    if ($t.Revert) { & $t.Revert }
+}
+
+function Test-Tweak($t) {
+    try {
+        if ($t.Reg) {
+            foreach ($r in $t.Reg) {
+                $v = (Get-ItemProperty -Path $r.Path -Name $r.Name -ErrorAction Stop).($r.Name)
+                if ($v -ne $r.Value) { return $false }
+            }
+            return $true
+        }
+        if ($t.Check) { return [bool](& $t.Check) }
+    } catch { return $false }
+    return $false
+}
+
+function Backup-Tweaks($list) {
+    $dir = Join-Path $global:BackupRoot (Get-Date -Format 'yyyyMMdd-HHmmss')
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $n = 0
+    foreach ($t in $list) {
+        if ($t.Reg) {
+            foreach ($r in $t.Reg) {
+                if (Test-Path -Path $r.Path) {
+                    $native = $r.Path -replace '^HKLM:\\', 'HKLM\'
+                    $n++
+                    $file = Join-Path $dir ("{0:D2}.reg" -f $n)
+                    Get-Native 'reg.exe' @('export', $native, $file, '/y') | Out-Null
+                }
+            }
+        }
+    }
+    Get-Native 'netsh' @('int', 'tcp', 'show', 'global') | Out-File (Join-Path $dir 'tcp-global.txt')
+    $global:LastBackup = $dir
+    Log "💾 สำรองค่าเดิมไว้ที่ $dir"
+}
+
+function Apply-One($t) {
+    $why = Get-Unsupported $t
+    if ($why) { Step 'tweak' 'skip' $t.Name "ไม่รองรับ: $why"; $global:Res.skip++; return }
+    try {
+        Apply-Tweak $t
+        if (($t.Reg -or $t.Check) -and -not (Test-Tweak $t)) { Step 'tweak' 'warn' $t.Name 'สั่งแล้วแต่ยังตรวจไม่พบค่าใหม่ อาจต้องรีสตาร์ท Wi-Fi/เครื่องก่อนจึงเห็นผล' }
+        else { Step 'tweak' 'ok' $t.Name }
+        $global:Res.ok++
+    } catch {
+        $m = $_.Exception.Message
+        if ($m -like 'ไม่รองรับ*') { Step 'tweak' 'skip' $t.Name $m; $global:Res.skip++ }
+        else { Step 'tweak' 'bad' $t.Name $m; $global:Res.fail++ }
+    }
+}
+
+function Revert-One($t) {
+    try { Revert-Tweak $t; Step 'tweak' 'ok' "ยกเลิก: $($t.Name)"; $global:Res.ok++ }
+    catch { Step 'tweak' 'bad' "ยกเลิก: $($t.Name)" $_.Exception.Message; $global:Res.fail++ }
+}
+
+function Apply-Ids($ids) {
+    $list = @($global:Tweaks | Where-Object { $ids -contains $_.Id })
+    Backup-Tweaks $list
+    foreach ($t in $list) { Apply-One $t }
+}
+
+function Refresh-Tweaks {
+    foreach ($t in $global:Tweaks) { Emit 'STATUS' @($t.Id, [int](Test-Tweak $t)) }
+}
+
+$TCP = 'TCP/IP (netsh)'
+$ADP = 'การ์ด Wi-Fi / อะแดปเตอร์'
+$REG = 'Registry (regedit)'
+$GPO = 'Group Policy (gpedit)'
+$SAFE = 'ปลอดภัย'; $MID = 'ปานกลาง'; $ADV = 'ขั้นสูง'
+
+# ---------- TCP/IP ----------
+Add-Tweak 'tcp_autotune' $TCP 'ปิด Receive Window Auto-Tuning' $MID 'ใช้แก้ปัญหาเมื่อโหลดช้า/ค้างผิดปกติกับเราท์เตอร์หรือไฟร์วอลล์บางรุ่น แต่ปกติควรเปิดไว้ (ปิดแล้วความเร็วโหลดสูงสุดอาจลดลง) ใช้เมื่อสงสัยว่าเป็นสาเหตุเท่านั้น' $null `
+    { Run-Strict 'netsh' @('int','tcp','set','global','autotuninglevel=disabled') } `
+    { Run-Strict 'netsh' @('int','tcp','set','global','autotuninglevel=normal') } `
+    { (Get-Native 'netsh' @('int','tcp','show','global')) -match 'Auto-Tuning Level\s*:\s*disabled' }
+
+Add-Tweak 'tcp_heur' $TCP 'ปิด Window Scaling Heuristics' $SAFE 'ไม่ให้ Windows ลดค่า auto-tuning เองโดยพลการ เป็นการปรับที่นิยมและความเสี่ยงต่ำ' $null `
+    { Run-Strict 'netsh' @('int','tcp','set','heuristics','disabled') } `
+    { Run-Strict 'netsh' @('int','tcp','set','heuristics','enabled') } `
+    { (Get-Native 'netsh' @('int','tcp','show','heuristics')) -match 'heuristics\s*:\s*disabled' }
+
+Add-Tweak 'tcp_rsc' $TCP 'ปิด Receive Segment Coalescing (RSC)' $MID 'ลดความหน่วง (latency) เหมาะกับเล่นเกม/วิดีโอคอล แลกกับ CPU ที่ทำงานเพิ่มเล็กน้อย' $null `
+    { Run-Strict 'netsh' @('int','tcp','set','global','rsc=disabled') } `
+    { Run-Strict 'netsh' @('int','tcp','set','global','rsc=enabled') } `
+    { (Get-Native 'netsh' @('int','tcp','show','global')) -match 'Receive Segment Coalescing State\s*:\s*disabled' }
+
+Add-Tweak 'tcp_ecn' $TCP 'เปิด ECN (Explicit Congestion Notification)' $ADV 'ลด packet loss เมื่อเครือข่ายคับคั่ง ถ้าเราท์เตอร์/ISP รองรับ แต่บางเครือข่ายอาจมีปัญหา เปิดแล้วเว็บบางแห่งไม่ติดให้ยกเลิก' $null `
+    { Run-Strict 'netsh' @('int','tcp','set','global','ecncapability=enabled') } `
+    { Run-Strict 'netsh' @('int','tcp','set','global','ecncapability=disabled') } `
+    { (Get-Native 'netsh' @('int','tcp','show','global')) -match 'ECN Capability\s*:\s*enabled' }
+
+Add-Tweak 'tunnels_off' $TCP 'ปิดอุโมงค์ IPv6 (Teredo / 6to4 / ISATAP)' $SAFE 'ตัวเหล่านี้ไม่จำเป็นกับคนส่วนใหญ่ ปิดแล้วลดภาระและลดโอกาสเกิดดีเลย์ตอนเชื่อมต่อ' $null `
+    { Run-Strict 'netsh' @('int','teredo','set','state','disabled'); Run-Native 'netsh' @('int','6to4','set','state','disabled'); Run-Native 'netsh' @('int','isatap','set','state','disabled') } `
+    { Run-Strict 'netsh' @('int','teredo','set','state','default'); Run-Native 'netsh' @('int','6to4','set','state','default'); Run-Native 'netsh' @('int','isatap','set','state','default') } `
+    { (Get-Native 'netsh' @('int','teredo','show','state')) -match 'Type\s*:\s*disabled' }
+
+# ---------- อะแดปเตอร์ ----------
+Add-Tweak 'wifi_power' $ADP 'การ์ด Wi-Fi โหมดประสิทธิภาพสูงสุด (แผนพลังงาน)' $SAFE 'ปิดการประหยัดพลังงานของการ์ด Wi-Fi ในแผนพลังงานปัจจุบัน ช่วยลดอาการหน่วง/หลุดบนโน้ตบุ๊ก แลกกับแบตหมดเร็วขึ้นเล็กน้อย' $null `
+    { Net-Ok 'powercfg' @('/setacvalueindex','SCHEME_CURRENT',$global:PwrSub,$global:PwrSet,'0'); Net-Ok 'powercfg' @('/setdcvalueindex','SCHEME_CURRENT',$global:PwrSub,$global:PwrSet,'0'); Net-Ok 'powercfg' @('/setactive','SCHEME_CURRENT') } `
+    { Net-Ok 'powercfg' @('/setacvalueindex','SCHEME_CURRENT',$global:PwrSub,$global:PwrSet,'0'); Net-Ok 'powercfg' @('/setdcvalueindex','SCHEME_CURRENT',$global:PwrSub,$global:PwrSet,'1'); Net-Ok 'powercfg' @('/setactive','SCHEME_CURRENT') } `
+    { ((Get-Native 'powercfg' @('/q','SCHEME_CURRENT',$global:PwrSub,$global:PwrSet)) -match 'Current DC Power Setting Index:\s*0x00000000') }
+
+Add-Tweak 'adapter_power' $ADP 'ห้าม Windows ปิดการ์ด Wi-Fi เพื่อประหยัดพลังงาน' $SAFE 'เทียบเท่าการติ๊กออกที่ "Allow the computer to turn off this device to save power" ใน Device Manager แก้อาการเน็ตหลุดหลังพักเครื่อง/ช้าเป็นช่วงๆ' $null `
+    { Set-AdapterPowerSave $false } `
+    { Set-AdapterPowerSave $true } `
+    { $o = Get-PowerObjs; if ($o.Count -gt 0) { -not ($o.Enable -contains $true) } else { $k = Get-AdapterClassKey; if (-not $k) { $false } else { (((Get-ItemProperty -Path $k -Name PnPCapabilities -ErrorAction SilentlyContinue).PnPCapabilities -band 24) -eq 24) } } }
+
+Add-Tweak 'nagle_off' $ADP 'ปิด Nagle Algorithm (TcpAckFrequency / TCPNoDelay)' $MID 'ลด ping ในเกมและแอปที่ส่งแพ็กเก็ตเล็กถี่ๆ ตั้งค่าเฉพาะการ์ด Wi-Fi นี้ ผลกับดาวน์โหลดทั่วไปแทบไม่มี' $null `
+    { $p = Get-IfaceKey; New-ItemProperty -Path $p -Name TcpAckFrequency -Value 1 -PropertyType DWord -Force | Out-Null; New-ItemProperty -Path $p -Name TCPNoDelay -Value 1 -PropertyType DWord -Force | Out-Null } `
+    { $p = Get-IfaceKey; Remove-ItemProperty -Path $p -Name TcpAckFrequency -ErrorAction SilentlyContinue; Remove-ItemProperty -Path $p -Name TCPNoDelay -ErrorAction SilentlyContinue } `
+    { $p = Get-IfaceKey; (Get-ItemProperty -Path $p -Name TCPNoDelay -ErrorAction Stop).TCPNoDelay -eq 1 }
+
+Add-Tweak 'lso_off' $ADP 'ปิด Large Send Offload (LSO)' $MID 'บางไดรเวอร์ Wi-Fi มีบั๊กกับ LSO ทำให้เน็ตสะดุด/ช้าเป็นช่วงๆ ปิดแล้วมักเสถียรขึ้น' $null `
+    { $a = Need-Wifi; Disable-NetAdapterLso -Name $a.Name -ErrorAction Stop } `
+    { $a = Need-Wifi; Enable-NetAdapterLso -Name $a.Name -ErrorAction Stop } `
+    { $a = Need-Wifi; $l = Get-NetAdapterLso -Name $a.Name -ErrorAction Stop; (-not $l.IPv4Enabled) -and (-not $l.IPv6Enabled) }
+
+Add-Tweak 'ipv6_off' $ADP 'ปิด IPv6 บนการ์ดที่ใช้งาน' $ADV 'แก้ปัญหากรณีเครือข่ายมี IPv6 ที่เสีย ทำให้เว็บโหลดช้า/ค้างช่วงแรก แต่บริการบางตัวใช้ IPv6 อยู่ ปิดเฉพาะเมื่อสงสัยว่าเป็นสาเหตุ' $null `
+    { $a = Need-Wifi; Disable-NetAdapterBinding -Name $a.Name -ComponentID ms_tcpip6 -ErrorAction Stop } `
+    { $a = Need-Wifi; Enable-NetAdapterBinding -Name $a.Name -ComponentID ms_tcpip6 -ErrorAction Stop } `
+    { $a = Need-Wifi; -not (Get-NetAdapterBinding -Name $a.Name -ComponentID ms_tcpip6).Enabled }
+
+Add-Tweak 'netbios_off' $ADP 'ปิด NetBIOS over TCP/IP บนการ์ดที่ใช้งาน' $MID 'ลดแพ็กเก็ตกระจายและความล่าช้าตอนแปลงชื่อ แต่ถ้าใช้แชร์ไฟล์/เครื่องพิมพ์แบบเก่าในวงแลน อาจหาเครื่องไม่เจอ' $null `
+    { $a = Need-Wifi; $c = Get-CimInstance Win32_NetworkAdapterConfiguration -Filter "InterfaceIndex=$($a.ifIndex)"; Invoke-CimMethod -InputObject $c -MethodName SetTcpipNetbios -Arguments @{ TcpipNetbiosOptions = [uint32]2 } | Out-Null } `
+    { $a = Need-Wifi; $c = Get-CimInstance Win32_NetworkAdapterConfiguration -Filter "InterfaceIndex=$($a.ifIndex)"; Invoke-CimMethod -InputObject $c -MethodName SetTcpipNetbios -Arguments @{ TcpipNetbiosOptions = [uint32]0 } | Out-Null } `
+    { $a = Need-Wifi; (Get-CimInstance Win32_NetworkAdapterConfiguration -Filter "InterfaceIndex=$($a.ifIndex)").TcpipNetbiosOptions -eq 2 }
+
+# ---------- Registry ----------
+$MM = 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Multimedia\SystemProfile'
+Add-Tweak 'net_throttle' $REG 'ปิด Network Throttling (NetworkThrottlingIndex)' $MID 'ค่าเริ่มต้นของ Windows จำกัดการรับแพ็กเก็ตเพื่อช่วยงานมัลติมีเดียไม่ให้สะดุด ปิดแล้วเหมาะกับเกม/ดาวน์โหลด (ผลจริงมักน้อยบนเครื่องรุ่นใหม่)' @((New-RegVal $MM 'NetworkThrottlingIndex' -1 10)) $null $null $null
+Add-Tweak 'sys_resp' $REG 'SystemResponsiveness = 0' $MID 'ให้โปรแกรมเบื้องหน้า (เช่นเกม) ได้ทรัพยากรมากขึ้นเมื่อเทียบกับงานเบื้องหลัง (ผลน้อย ปรับเพื่อความเต็มที่เท่านั้น)' @((New-RegVal $MM 'SystemResponsiveness' 0 20)) $null $null $null
+Add-Tweak 'dns_neg' $REG 'ไม่แคชผลค้นหา DNS ที่ล้มเหลว (MaxNegativeCacheTtl = 0)' $SAFE 'ถ้า DNS ล้มเหลวชั่วคราว Windows จะจำว่าเว็บนั้นเข้าไม่ได้นานถึง 15 นาที ตั้งเป็น 0 ทำให้ลองใหม่ได้ทันที' @((New-RegVal 'HKLM:\SYSTEM\CurrentControlSet\Services\Dnscache\Parameters' 'MaxNegativeCacheTtl' 0 $null)) $null $null $null
+Add-Tweak 'wifi_sense' $REG 'ปิดการเชื่อมต่อ Wi-Fi ที่แนะนำ/ฮอตสปอตเปิดอัตโนมัติ' $SAFE 'ป้องกันไม่ให้เครื่องไปจับ Wi-Fi สาธารณะที่ช้าแทนเครือข่ายหลัก' @((New-RegVal 'HKLM:\SOFTWARE\Microsoft\WcmSvc\wifinetworkmanager\config' 'AutoConnectAllowedOEM' 0 $null)) $null $null $null
+
+# ---------- Group Policy ----------
+$DO = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\DeliveryOptimization'
+Add-Tweak 'psched' $GPO 'QoS: Limit reservable bandwidth = 0%' $SAFE 'นโยบายยอดนิยมที่ในทางปฏิบัติ Windows ไม่ได้กันแบนด์วิดท์ 20% ไว้อยู่แล้ว (ตำนานที่แพร่หลาย) ผลแทบไม่มี แต่ไม่เป็นอันตราย' @((New-RegVal 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Psched' 'NonBestEffortLimit' 0 $null)) $null $null $null
+Add-Tweak 'do_p2p' $GPO 'Delivery Optimization: ปิดการแชร์อัปเดตให้เครื่องอื่น (HTTP only)' $SAFE 'ไม่ให้ Windows ใช้เน็ตของคุณส่งไฟล์อัปเดตให้คนอื่น ลดการใช้อัปโหลดเบื้องหลังได้จริง' @((New-RegVal $DO 'DODownloadMode' 0 $null)) $null $null $null
+Add-Tweak 'do_bw' $GPO 'Delivery Optimization: จำกัด Windows Update ไม่เกิน 30% (พื้นหลัง) / 50% (เบื้องหน้า)' $SAFE 'ไม่ให้การอัปเดต Windows/Store กินเน็ตจนเครื่องอื่นหรือการใช้งานของคุณช้า' @((New-RegVal $DO 'DOPercentageMaxBackgroundBandwidth' 30 $null), (New-RegVal $DO 'DOPercentageMaxForegroundBandwidth' 50 $null)) $null $null $null
+Add-Tweak 'bg_apps' $GPO 'ห้ามแอป Store ทำงานเบื้องหลัง' $MID 'ลดการใช้เน็ตเบื้องหลัง แต่แอปบางตัวอาจไม่แจ้งเตือนเมื่อไม่ได้เปิดอยู่' @((New-RegVal 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy' 'LetAppsRunInBackground' 2 $null)) $null $null $null
+Add-Tweak 'store_auto' $GPO 'ปิดการอัปเดตแอป Microsoft Store อัตโนมัติ' $MID 'ลดการดาวน์โหลดเบื้องหลัง ต้องไปกดอัปเดตแอปเองเป็นระยะ' @((New-RegVal 'HKLM:\SOFTWARE\Policies\Microsoft\WindowsStore' 'AutoDownload' 2 $null)) $null $null $null
+Add-Tweak 'onedrive_off' $GPO 'ปิดการซิงก์ไฟล์ OneDrive' $MID 'หยุด OneDrive ซิงก์ที่กินเน็ต แต่ไฟล์จะไม่ถูกสำรองขึ้นคลาวด์ ใช้ชั่วคราวหรือถ้าไม่ได้ใช้' @((New-RegVal 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OneDrive' 'DisableFileSyncNGSC' 1 $null)) $null $null $null
+Add-Tweak 'maps_off' $GPO 'ปิดการดาวน์โหลด/อัปเดตแผนที่ออฟไลน์อัตโนมัติ' $SAFE 'ประหยัดเน็ตเบื้องหลังเล็กน้อย' @((New-RegVal 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\Maps' 'AutoDownloadAndUpdateMapData' 0 $null)) $null $null $null
+Add-Tweak 'llmnr_off' $GPO 'ปิด LLMNR (Multicast name resolution)' $SAFE 'ลดดีเลย์ตอนแปลงชื่อเมื่อ DNS ตอบช้า และเพิ่มความปลอดภัยบนเครือข่ายสาธารณะ' @((New-RegVal 'HKLM:\SOFTWARE\Policies\Microsoft\Windows NT\DNSClient' 'EnableMulticast' 0 $null)) $null $null $null
+
+# =====================================================================
+#  ชุดโหมด (Preset)
+# =====================================================================
+$global:PresetBalanced = @('wifi_power', 'do_p2p', 'llmnr_off', 'netbios_off', 'dns_neg', 'wifi_sense', 'tunnels_off')
+$global:PresetGame     = @('nagle_off', 'net_throttle', 'sys_resp', 'tcp_rsc', 'tcp_heur', 'wifi_power', 'adapter_power', 'do_bw', 'netbios_off', 'llmnr_off', 'dns_neg')
+$global:PresetStable   = @('lso_off', 'adapter_power', 'wifi_power', 'tunnels_off', 'dns_neg')
+$global:PresetSave     = @('do_p2p', 'do_bw', 'bg_apps', 'store_auto', 'onedrive_off', 'maps_off')
+
+function Revert-All {
+    Log '== ยกเลิกการปรับแต่งทั้งหมดที่ใช้อยู่ =='
+    $n = 0
+    foreach ($t in $global:Tweaks) {
+        if (Test-Tweak $t) {
+            Revert-One $t; $n++
+        }
+    }
+    try { Reset-DnsAuto } catch {}
+    Log "เสร็จแล้ว (ยกเลิก $n รายการ)"
+    Refresh-Tweaks
+}
+
+# =====================================================================
+#  ตรวจว่าเครื่องนี้รองรับอะไรบ้าง (Probes) — คืนค่า $null = รองรับ, ข้อความ = เหตุผลที่ไม่รองรับ
+# =====================================================================
+$global:Probes = @{}
+function Netsh-Ok($a) { $o = Get-Native 'netsh' $a; return (($global:NativeExit -eq 0) -and (($o -join '').Trim().Length -gt 0)) }
+$global:Probes['tcp_autotune'] = { if (-not (Netsh-Ok @('int','tcp','show','global'))) { 'อ่านค่า TCP ของ Windows ไม่ได้' } }
+$global:Probes['tcp_heur']     = { if (-not (Netsh-Ok @('int','tcp','show','heuristics'))) { 'Windows รุ่นนี้ไม่มีตัวเลือก heuristics' } }
+$global:Probes['tcp_rsc']      = { if (-not (Netsh-Ok @('int','tcp','show','global'))) { 'อ่านค่า TCP ของ Windows ไม่ได้' } }
+$global:Probes['tcp_ecn']      = { if (-not (Netsh-Ok @('int','tcp','show','global'))) { 'อ่านค่า TCP ของ Windows ไม่ได้' } }
+$global:Probes['tunnels_off']  = { if (-not (Netsh-Ok @('int','teredo','show','state'))) { 'Windows รุ่นนี้ไม่มี Teredo' } }
+$global:Probes['wifi_power']   = {
+    if (Test-IsLan (Get-TargetAdapter)) { return 'ใช้กับ Wi-Fi เท่านั้น (ตอนนี้ใช้สาย LAN)' }
+    $o = Get-Native 'powercfg' @('/q', 'SCHEME_CURRENT', $global:PwrSub, $global:PwrSet)
+    if ($global:NativeExit -ne 0 -or -not (($o -join ' ') -match 'Power Setting Index')) { 'แผนพลังงานของเครื่องนี้ไม่มีตัวเลือก Wireless Adapter Settings (เครื่องแบบ Modern Standby มักเป็นแบบนี้)' }
+}
+$global:Probes['adapter_power'] = { if (((Get-PowerObjs).Count -eq 0) -and (-not (Get-AdapterClassKey))) { 'ไดรเวอร์การ์ดไม่เปิดให้ตั้งค่า Power Management' } }
+$global:Probes['lso_off'] = {
+    $a = Need-Wifi
+    $l = $null
+    try { $l = Get-NetAdapterLso -Name $a.Name -ErrorAction Stop } catch {}
+    if (-not $l) { 'การ์ด Wi-Fi นี้ไม่มีฟีเจอร์ LSO ให้ปรับ' }
+}
+$global:Probes['ipv6_off'] = {
+    $a = Need-Wifi
+    if (-not (Get-NetAdapterBinding -Name $a.Name -ComponentID ms_tcpip6 -ErrorAction SilentlyContinue)) { 'ไม่พบ IPv6 บนการ์ดนี้' }
+}
+$global:Probes['nagle_off'] = { if (-not (Test-Path (Get-IfaceKey))) { 'ไม่พบคีย์ TCP/IP ของการ์ดนี้' } }
+$global:Probes['netbios_off'] = {
+    $a = Need-Wifi
+    if (-not (Get-CimInstance Win32_NetworkAdapterConfiguration -Filter "InterfaceIndex=$($a.ifIndex)" -ErrorAction SilentlyContinue)) { 'อ่านค่า NetBIOS ของการ์ดไม่ได้' }
+}
+
+function Get-Unsupported($t) {
+    $p = $global:Probes[$t.Id]
+    if (-not $p) { return $null }
+    try { $r = & $p; if ($r) { return "$r" } } catch { return "$($_.Exception.Message)" }
+    return $null
+}
+
+function Send-Support {
+    foreach ($t in $global:Tweaks) {
+        $why = Get-Unsupported $t
+        Emit 'SUPPORT' @($t.Id, $(if ($why) { 0 } else { 1 }), $why)
+    }
+}
+
+function Send-Caps {
+    $a = Get-TargetAdapter
+    Emit 'CAP' @('wifi', [int][bool]$a, $(if ($a) { $a.InterfaceDescription } else { 'ไม่พบการ์ดเครือข่ายที่เลือก (Wi-Fi หรือ LAN)' }))
+    if (Test-IsLan $a) { Emit 'CAP' @('wlan', 1, '') }
+    else {
+        $wl = Get-Native 'netsh' @('wlan', 'show', 'interfaces')
+        Emit 'CAP' @('wlan', [int]($global:NativeExit -eq 0), $(if ($global:NativeExit -eq 0) { '' } else { 'บริการ WLAN AutoConfig ไม่ทำงาน' }))
+    }
+    Send-Link
+    $doh = [bool](Get-Command Add-DnsClientDohServerAddress -ErrorAction SilentlyContinue)
+    Emit 'CAP' @('doh', [int]$doh, $(if ($doh) { '' } else { 'ต้องใช้ Windows 11 หรือ Windows 10 รุ่นใหม่' }))
+    $n = 0
+    if ($a) { try { $n = @(Get-NetAdapterAdvancedProperty -Name $a.Name -ErrorAction Stop).Count } catch {} }
+    Emit 'CAP' @('driver', [int]($n -gt 0), $(if ($n -gt 0) { "$n ตัวเลือก" } else { 'ไดรเวอร์การ์ดนี้ไม่เปิดตัวเลือกให้ปรับ' }))
+    $tc = [bool](Get-Command Get-NetTCPConnection -ErrorAction SilentlyContinue)
+    Emit 'CAP' @('conn', [int]$tc, $(if ($tc) { '' } else { 'ไม่มีคำสั่งดูการเชื่อมต่อ' }))
+    $dhcp = $false
+    if ($a) { try { $dhcp = ((Get-NetIPInterface -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -ErrorAction Stop).Dhcp -eq 'Enabled') } catch {} }
+    Emit 'CAP' @('dhcp', [int]$dhcp, $(if ($dhcp) { 'อัตโนมัติ (DHCP)' } else { 'ตั้ง IP ตายตัวอยู่' }))
+    $adb = Find-Adb
+    Emit 'CAP' @('adb', [int][bool]$adb, $(if ($adb) { $adb } else { 'ไม่พบ adb.exe' }))
+    Emit 'CAP' @('home', 1, "$env:WB_HOME")
+}
+
+# สถานะที่ใช้ในเช็คลิสต์ (นอกเหนือจาก tweak)
+function Send-Checks {
+    $dnsOk = 0
+    try {
+        $a = Get-TargetAdapter
+        if ($a) {
+            $s = @((Get-DnsClientServerAddress -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -ErrorAction Stop).ServerAddresses)
+            if ($s -contains '1.1.1.1') { $dnsOk = 1 }
+        }
+    } catch {}
+    Emit 'CHK' @('dns', $dnsOk)
+    $drv = 0
+    try {
+        $a = Get-TargetAdapter
+        if ($a) {
+            $props = @(Get-NetAdapterAdvancedProperty -Name $a.Name -ErrorAction Stop)
+            $hits = 0; $good = 0
+            foreach ($w in (Get-DriverWants)) {
+                $p = $props | Where-Object { $_.DisplayName -like "*$($w.N)*" } | Select-Object -First 1
+                if (-not $p) { continue }
+                $val = $p.ValidDisplayValues | Where-Object { $_ -match $w.V } | Select-Object -First 1
+                if ($val) { $hits++; if ($p.DisplayValue -eq $val) { $good++ } }
+            }
+            if ($hits -eq 0) { $drv = -1 } elseif ($good -eq $hits) { $drv = 1 }
+        }
+    } catch { $drv = -1 }
+    Emit 'CHK' @('driver', $drv)
+    $wd = Test-Path (Join-Path $global:DataRoot 'watchdog.on')
+    Emit 'CHK' @('watchdog', [int]$wd)
+    Emit 'CHK' @('rules', [int](Test-Path (Join-Path $global:DataRoot 'rules.on')))
+    Emit 'CHK' @('monitor', [int](Test-Path (Join-Path $global:DataRoot 'monitor.on')))
+}
+
+# =====================================================================
+#  Wi-Fi Watchdog: ดูแลการเชื่อมต่อ ถ้าหลุดจะพยายามต่อใหม่ให้ทันที
+# =====================================================================
+function Wd($state, $msg) { Emit 'WD' @($state, $msg) }
+
+function Get-WlanState {
+    $r = @{ Connected = $false; Profile = $null; Ssid = $null; Signal = $null; Channel = $null }
+    $o = Get-Native 'netsh' @('wlan', 'show', 'interfaces')
+    if ($global:NativeExit -ne 0) { return $r }
+    foreach ($l in $o) {
+        if ($l -match '^\s*State\s*:\s*(.+?)\s*$') { $r.Connected = ($Matches[1] -match '^connected$') }
+        elseif ($l -match '^\s*Profile\s*:\s*(.+?)\s*$') { $r.Profile = $Matches[1] }
+        elseif ($l -match '^\s*SSID\s*:\s*(.+?)\s*$') { $r.Ssid = $Matches[1] }
+        elseif ($l -match '^\s*Signal\s*:\s*(\d+)%') { $r.Signal = [int]$Matches[1] }
+        elseif ($l -match '^\s*Channel\s*:\s*(\d+)') { $r.Channel = [int]$Matches[1] }
+    }
+    return $r
+}
+
+function Get-GatewayOf($a) {
+    try { return (Get-NetIPConfiguration -InterfaceIndex $a.ifIndex -ErrorAction Stop).IPv4DefaultGateway.NextHop } catch { return $null }
+}
+
+function Run-Watchdog($interval) {
+    $iv = 10
+    if ($interval -match '^\d+$') { $iv = [Math]::Min(120, [Math]::Max(5, [int]$interval)) }
+    Log "🛡 Watchdog เริ่มทำงาน (ตรวจทุก $iv วินาที)"
+    Wd 'start' "ตรวจทุก $iv วินาที"
+    $lastProfile = $null; $bad = 0; $level = 0; $prev = ''; $lastSp = 0
+    while ($true) {
+        $state = 'ok'; $msg = 'เชื่อมต่อปกติ'
+        try {
+            $a = Get-TargetAdapter
+            if (-not $a) { $state = 'noadapter'; $msg = 'ไม่พบการ์ดเครือข่าย'; $bad = 0 }
+            else {
+                $isLan = Test-IsLan $a
+                $w = if ($isLan) { @{ Connected = ($a.Status -eq 'Up'); Profile = $null; Ssid = 'สาย LAN'; Signal = $null } } else { Get-WlanState }
+                if ($w.Profile) { $lastProfile = $w.Profile }
+                if ($isLan -and $a.Status -eq 'Up') {
+                    $sp = Speed-Mbps $a.LinkSpeed
+                    if ($lastSp -gt 0 -and $sp -gt 0 -and $sp -lt $lastSp) {
+                        Log "🛡 ความเร็วลิงก์ LAN ตกจาก $lastSp เหลือ $sp Mbps (ตรวจสาย/หัวสาย) ลองรีสตาร์ทการ์ดเพื่อต่อรองความเร็วใหม่"
+                        Wd 'fixing' 'รีสตาร์ทการ์ด LAN (ความเร็วตก)'
+                        try { Restart-NetAdapter -Name $a.Name -Confirm:$false -ErrorAction Stop; Start-Sleep -Seconds 8 } catch {}
+                        $sp = Speed-Mbps (Get-NetAdapter -Name $a.Name -ErrorAction SilentlyContinue).LinkSpeed
+                    }
+                    if ($sp -gt 0) { $lastSp = $sp }
+                }
+                $gw = Get-GatewayOf $a
+                $gwOk = $false; $netOk = $false
+                if ($w.Connected -and $a.Status -eq 'Up') {
+                    if ($gw) { $gwOk = (Test-Reach $gw 1500) }
+                    $netOk = (Test-Reach '1.1.1.1' 1500) -or (Test-Reach '8.8.8.8' 1500)
+                    if (-not $gwOk -and $gw) { $gwOk = (Test-Reach $gw 2500) }
+                }
+                if ($w.Connected -and $netOk) { $state = 'ok'; $msg = "เชื่อมต่อปกติ ($($w.Ssid))"; $bad = 0; $level = 0 }
+                elseif ($w.Connected -and $gwOk -and -not $netOk) { $state = 'isp'; $msg = 'ต่อเราท์เตอร์ได้ แต่ออกอินเทอร์เน็ตไม่ได้ (อาจเป็นที่ผู้ให้บริการ)'; $bad++ }
+                else { $state = 'down'; $msg = $(if ($isLan) { 'สาย LAN หลุดหรือเน็ตใช้ไม่ได้' } else { 'หลุดจาก Wi-Fi หรือเน็ตใช้ไม่ได้' }); $bad++ }
+            }
+        } catch { $state = 'error'; $msg = $_.Exception.Message }
+
+        if ($state -ne $prev) { Wd $state $msg; if ($state -ne 'ok' -or $prev) { Log "🛡 $msg" }; $prev = $state }
+
+        if ($state -in 'down', 'isp' -and $bad -ge 2) {
+            $level++
+            try {
+                $a = Need-Wifi
+                if ($state -eq 'isp') {
+                    if ($level -le 2) { Wd 'fixing' 'ขอ IP ใหม่ + ล้าง DNS'; Log '🛡 ลองขอ IP ใหม่และล้างแคช DNS'; Get-Native 'ipconfig' @('/renew', $a.Name) | Out-Null; Clear-DnsClientCache }
+                }
+                elseif (Test-IsLan $a) {
+                    if ($a.Status -ne 'Up') {
+                        if ($level -ge 2) {
+                            Wd 'fixing' 'เปิดการ์ด LAN ใหม่'; Log '🛡 เปิดการ์ด LAN ใหม่ (ถ้ายังไม่ได้ ให้ตรวจว่าเสียบสายแน่น)'
+                            try { Enable-NetAdapter -Name $a.Name -Confirm:$false -ErrorAction Stop } catch { Restart-NetAdapter -Name $a.Name -Confirm:$false -ErrorAction SilentlyContinue }
+                            Start-Sleep -Seconds 6
+                        }
+                        else { Log '🛡 สาย LAN ไม่เชื่อมต่อ ตรวจสายและพอร์ตเราท์เตอร์' }
+                    }
+                    else {
+                        if ($level -ge 3) { Wd 'fixing' 'รีสตาร์ทการ์ด LAN'; Log '🛡 รีสตาร์ทการ์ด LAN'; Restart-NetAdapter -Name $a.Name -Confirm:$false -ErrorAction SilentlyContinue; Start-Sleep -Seconds 6 }
+                        Wd 'fixing' 'ขอ IP ใหม่ + ล้าง DNS'; Log '🛡 ขอ IP ใหม่และล้างแคช DNS'
+                        Get-Native 'ipconfig' @('/renew', $a.Name) | Out-Null; Clear-DnsClientCache
+                    }
+                }
+                else {
+                    $prof = $lastProfile
+                    if (-not $prof) { foreach ($l in (Get-Native 'netsh' @('wlan', 'show', 'profiles'))) { if ($l -match ':\s*(.+?)\s*$' -and $l -match 'Profile') { $prof = $Matches[1]; break } } }
+                    if ($a.Status -ne 'Up' -and $level -ge 2) {
+                        Wd 'fixing' 'เปิดการ์ด Wi-Fi ใหม่'; Log '🛡 รีสตาร์ทการ์ด Wi-Fi'
+                        try { Enable-NetAdapter -Name $a.Name -Confirm:$false -ErrorAction Stop } catch { Restart-NetAdapter -Name $a.Name -Confirm:$false -ErrorAction SilentlyContinue }
+                        Start-Sleep -Seconds 6
+                    }
+                    elseif ($level -ge 4) {
+                        Wd 'fixing' 'รีสตาร์ทบริการ WLAN'; Log '🛡 รีสตาร์ทบริการ WLAN AutoConfig'
+                        Restart-Service -Name WlanSvc -Force -ErrorAction SilentlyContinue
+                        Start-Sleep -Seconds 6
+                    }
+                    if ($prof) {
+                        Wd 'fixing' "เชื่อมต่อ $prof ใหม่"; Log "🛡 สั่งเชื่อมต่อ $prof"
+                        Get-Native 'netsh' @('wlan', 'connect', "name=$prof", "interface=$($a.Name)") | Out-Null
+                    }
+                    else { Log '🛡 ไม่พบโปรไฟล์ Wi-Fi ที่เคยบันทึกไว้ให้เชื่อมต่อ' }
+                }
+                Start-Sleep -Seconds 8
+                if ($level -ge 6) { $level = 2 }
+            } catch { Log "🛡 ซ่อมไม่สำเร็จ: $($_.Exception.Message)" }
+        }
+        Start-Sleep -Seconds $iv
+    }
+}
+
+# =====================================================================
+#  เช็คปิงผ่านเกม: เลือกโปรแกรมที่กำลังเปิด แล้ววัดปิงไปยังเซิร์ฟเวอร์ที่โปรแกรมนั้นต่ออยู่จริง
+# =====================================================================
+function Test-Host($ip, $port, $ms) {
+    try {
+        $r = (New-Object System.Net.NetworkInformation.Ping).Send($ip, $ms)
+        if ($r.Status -eq 'Success') { return @{ Ms = [int]$r.RoundtripTime; How = 'ICMP' } }
+    } catch {}
+    if ($port) {
+        try {
+            $sw = [Diagnostics.Stopwatch]::StartNew()
+            $c = New-Object System.Net.Sockets.TcpClient
+            $t = $c.ConnectAsync($ip, [int]$port)
+            if ($t.Wait($ms) -and $c.Connected) { $sw.Stop(); $c.Close(); return @{ Ms = [int][Math]::Max(1, $sw.ElapsedMilliseconds); How = 'TCP' } }
+            $c.Close()
+        } catch {}
+    }
+    return $null
+}
+
+function Get-RemoteEps($procId) {
+    $eps = @()
+    try {
+        $eps = @(Get-NetTCPConnection -OwningProcess $procId -State Established -ErrorAction Stop | Where-Object {
+            $_.RemoteAddress -notmatch '^(127\.|0\.|::1|fe80|::)' -and $_.RemoteAddress -notmatch ':'
+        })
+    } catch {}
+    return $eps
+}
+
+function List-Games {
+    $self = $PID
+    $n = 0
+    foreach ($p in (Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle } | Sort-Object ProcessName)) {
+        if ($p.Id -eq $self -or $p.ProcessName -in 'explorer', 'ApplicationFrameHost', 'TextInputHost', 'SystemSettings', 'WiFiBoosterPro', 'msedgewebview2') { continue }
+        $eps = Get-RemoteEps $p.Id
+        $uniq = @($eps | Select-Object -ExpandProperty RemoteAddress -Unique).Count
+        Emit 'GAME' @($p.Id, $p.ProcessName, $p.MainWindowTitle, $uniq)
+        $n++
+    }
+    Log "พบโปรแกรมที่เปิดอยู่ $n รายการ"
+}
+
+function Ping-Game($procId) {
+    $p = Get-Process -Id ([int]$procId) -ErrorAction SilentlyContinue
+    if (-not $p) { throw 'ไม่พบโปรแกรมนี้แล้ว (อาจปิดไปแล้ว) กด "รีเฟรชรายการ"' }
+    Log "== เช็คปิงของ $($p.ProcessName) (PID $($p.Id)) =="
+    $eps = Get-RemoteEps $p.Id
+    $targets = @()
+    foreach ($g in ($eps | Group-Object RemoteAddress | Sort-Object Count -Descending | Select-Object -First 4)) {
+        $targets += @{ Ip = $g.Name; Port = ($g.Group | Select-Object -First 1).RemotePort; Label = $g.Name }
+    }
+    $mode = 'game'
+    if ($targets.Count -eq 0) {
+        $mode = 'fallback'
+        Log 'ℹ โปรแกรมนี้ไม่มีการเชื่อมต่อแบบ TCP ที่มองเห็นได้ (เกมส่วนใหญ่ที่ใช้ UDP จะซ่อนที่อยู่เซิร์ฟเวอร์ไว้)'
+        Log '   จะวัดคุณภาพเส้นทางไปยังเราท์เตอร์และอินเทอร์เน็ตแทน ซึ่งเป็นตัวบอกว่าเน็ตเราพร้อมเล่นหรือไม่'
+        $a = Get-TargetAdapter
+        $gw = if ($a) { Get-GatewayOf $a } else { $null }
+        if ($gw) { $targets += @{ Ip = $gw; Port = $null; Label = "เราท์เตอร์ $gw" } }
+        $targets += @{ Ip = '1.1.1.1'; Port = 443; Label = 'Cloudflare 1.1.1.1' }
+        $targets += @{ Ip = '8.8.8.8'; Port = 443; Label = 'Google 8.8.8.8' }
+    }
+    $stat = @{}
+    foreach ($t in $targets) { $stat[$t.Ip] = New-Object System.Collections.ArrayList }
+    $rounds = 10
+    for ($i = 1; $i -le $rounds; $i++) {
+        foreach ($t in $targets) {
+            $r = Test-Host $t.Ip $t.Port 1000
+            if ($r) { [void]$stat[$t.Ip].Add($r.Ms); Emit 'GPING' @($t.Ip, $r.Ms, $t.Label, $i, $rounds) }
+            else { Emit 'GPING' @($t.Ip, -1, $t.Label, $i, $rounds) }
+        }
+        Start-Sleep -Milliseconds 400
+    }
+    $worst = 0; $anyOk = $false
+    foreach ($t in $targets) {
+        $v = @($stat[$t.Ip])
+        $loss = [int][Math]::Round(100 * ($rounds - $v.Count) / $rounds)
+        if ($v.Count -eq 0) { Log "✘ $($t.Label): ไม่ตอบกลับ (เซิร์ฟเวอร์อาจบล็อก ping)"; continue }
+        $anyOk = $true
+        $avg = [int][Math]::Round(($v | Measure-Object -Average).Average)
+        $min = ($v | Measure-Object -Minimum).Minimum; $max = ($v | Measure-Object -Maximum).Maximum
+        $jit = $max - $min
+        if ($avg -gt $worst) { $worst = $avg }
+        $icon = if ($loss -gt 0 -or $avg -gt 100) { '⚠' } else { '✔' }
+        Log ("$icon $($t.Label): เฉลี่ย $avg ms (ต่ำสุด $min / สูงสุด $max, แกว่ง $jit ms) สูญหาย $loss%")
+    }
+    if ($anyOk) {
+        $verdict = if ($worst -le 40) { 'ดีมาก เล่นเกมแข่งขันได้สบาย' } elseif ($worst -le 80) { 'ใช้ได้ เล่นทั่วไปได้' } elseif ($worst -le 150) { 'ค่อนข้างสูง อาจรู้สึกหน่วง' } else { 'สูงมาก ควรเปลี่ยนไปใช้ 5GHz / ย้ายเข้าใกล้เราท์เตอร์ / ใช้สาย LAN' }
+        Log "สรุป: $verdict"
+        Emit 'GSUM' @($worst, $verdict, $mode)
+    }
+}
+
+# =====================================================================
+#  IPv4: ตรวจละเอียดก่อนตั้ง IP ตายตัว
+# =====================================================================
+function ConvertTo-UInt($ip) { $b = ([System.Net.IPAddress]::Parse($ip)).GetAddressBytes(); [Array]::Reverse($b); return [BitConverter]::ToUInt32($b, 0) }
+
+function Precheck-Ip($ip) {
+    $bad = 0; $warn = 0
+    $parsed = $null
+    if (-not [System.Net.IPAddress]::TryParse("$ip", [ref]$parsed) -or $parsed.AddressFamily -ne 'InterNetwork') { Step 'ipchk' 'bad' 'รูปแบบ IP' "'$ip' ไม่ใช่ IPv4 ที่ถูกต้อง"; return 1 }
+    Step 'ipchk' 'ok' 'รูปแบบ IP ถูกต้อง' $ip
+    $c = Get-Ipv4Ctx
+    if (-not $c.Ip) { Step 'ipchk' 'bad' 'เชื่อมต่อเครือข่ายอยู่' 'ยังไม่มี IPv4 ปัจจุบัน — ต้องต่อเน็ตให้ได้ก่อน'; return 1 }
+    Step 'ipchk' 'ok' 'เชื่อมต่อเครือข่ายอยู่' "IP ตอนนี้ $($c.Ip.IPAddress)/$($c.Ip.PrefixLength) ($($c.Ip.PrefixOrigin))"
+    if (-not $c.Gateway) { Step 'ipchk' 'bad' 'มี Gateway' 'ไม่พบ Gateway ของเครือข่าย'; return 1 }
+    $gw = $c.Gateway; $pre = [int]$c.Ip.PrefixLength
+    $mask = if ($pre -eq 0) { [uint32]0 } else { [uint32]([uint64]4294967295 -shl (32 - $pre) -band 4294967295) }
+    $net = (ConvertTo-UInt $c.Ip.IPAddress) -band $mask
+    $isIn = ((ConvertTo-UInt $ip) -band $mask) -eq $net
+    if ($isIn) { Step 'ipchk' 'ok' 'อยู่วงเครือข่ายเดียวกัน' "/$pre ตรงกับเราท์เตอร์ $gw" } else { Step 'ipchk' 'bad' 'อยู่วงเครือข่ายเดียวกัน' 'IP นี้อยู่นอกวงของเราท์เตอร์ จะออกเน็ตไม่ได้'; $bad++ }
+    $uip = ConvertTo-UInt $ip
+    if ($uip -eq $net -or $uip -eq ($net -bor ((-bnot $mask) -band 4294967295))) { Step 'ipchk' 'bad' 'ไม่ใช่ที่อยู่เครือข่าย/Broadcast' 'ห้ามใช้ค่านี้'; $bad++ }
+    if ($ip -eq $gw) { Step 'ipchk' 'bad' 'ไม่ซ้ำกับ Gateway' 'เป็น IP ของเราท์เตอร์เอง'; $bad++ }
+    elseif ($isIn) { Step 'ipchk' 'ok' 'ไม่ซ้ำกับ Gateway' }
+    if ($ip -eq $c.Ip.IPAddress) { Step 'ipchk' 'ok' 'เป็น IP ที่ใช้อยู่แล้ว' 'ไม่ต้องเปลี่ยนก็ได้ (ตั้งตายตัวเพื่อกันถูกแจกซ้ำ)' }
+    else {
+        $replied = (Test-Reach $ip 800) -or (Test-Reach $ip 800)
+        $nb = $null
+        try { $nb = Get-NetNeighbor -IPAddress $ip -ErrorAction Stop | Where-Object { $_.State -in 'Reachable', 'Stale', 'Permanent', 'Delay', 'Probe' -and $_.LinkLayerAddress -and $_.LinkLayerAddress -notmatch '^(00-00-00-00-00-00|FF-FF-FF-FF-FF-FF)$' } | Select-Object -First 1 } catch {}
+        if ($replied -or $nb) { Step 'ipchk' 'bad' 'ยังไม่มีเครื่องอื่นใช้ IP นี้' "มีเครื่องตอบกลับที่ IP นี้แล้ว $(if ($nb) { '(MAC ' + $nb.LinkLayerAddress + ')' }) — ถ้าตั้งจะ IP ชนกัน"; $bad++ }
+        else { Step 'ipchk' 'ok' 'ยังไม่มีเครื่องอื่นใช้ IP นี้' 'ไม่ตอบ ping และไม่พบใน ARP' }
+    }
+    $last = [int](($ip -split '\.')[3])
+    if ($isIn -and $pre -eq 24 -and $last -lt 200) { Step 'ipchk' 'warn' 'อยู่นอกช่วง DHCP โดยทั่วไป' "เลข $last อาจอยู่ในช่วงที่เราท์เตอร์แจกอัตโนมัติ (มักเป็น 100–199) แนะนำใช้ 200–250 หรือจอง IP ที่หน้าเราท์เตอร์"; $warn++ }
+    elseif ($isIn) { Step 'ipchk' 'ok' 'อยู่นอกช่วง DHCP โดยทั่วไป' "เลข $last" }
+    $gwOk = Test-Reach $gw 1500
+    if ($gwOk) { Step 'ipchk' 'ok' 'เราท์เตอร์ตอบสนอง' $gw } else { Step 'ipchk' 'bad' 'เราท์เตอร์ตอบสนอง' "ping $gw ไม่ผ่าน"; $bad++ }
+    if (Test-Reach '1.1.1.1' 1500) { Step 'ipchk' 'ok' 'ออกอินเทอร์เน็ตได้ก่อนเปลี่ยน' } else { Step 'ipchk' 'warn' 'ออกอินเทอร์เน็ตได้ก่อนเปลี่ยน' 'ตอนนี้เน็ตยังใช้ไม่ได้อยู่ ผลทดสอบหลังตั้งอาจไม่ชัด'; $warn++ }
+    $w = Get-WlanState
+    if ($w.Signal -ne $null) { if ($w.Signal -ge 60) { Step 'ipchk' 'ok' 'สัญญาณ Wi-Fi' "$($w.Signal)%" } else { Step 'ipchk' 'warn' 'สัญญาณ Wi-Fi' "$($w.Signal)% ค่อนข้างอ่อน การตั้ง IP ไม่ช่วยเรื่องนี้ ควรขยับเข้าใกล้เราท์เตอร์"; $warn++ } }
+    Emit 'IPCHK' @($ip, $bad, $warn)
+    return $bad
+}
+
+function Apply-StaticRec {
+    if (-not $global:RecIp) { Log 'ต้องกด "สแกนหา IP ว่าง" ก่อน เพื่อให้ได้ IP ที่แนะนำ'; return }
+    Log "== ตรวจก่อนตั้ง IP $($global:RecIp) =="
+    $bad = Precheck-Ip $global:RecIp
+    if ($bad -gt 0) { Log "✘ ไม่ตั้ง IP นี้: พบปัญหา $bad ข้อ ตามรายการด้านบน (ยังไม่ได้เปลี่ยนอะไรในเครื่อง)"; return }
+    $c = Get-Ipv4Ctx
+    $a = $c.Adapter; $gw = $c.Gateway
+    $oldDns = @((Get-DnsClientServerAddress -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue).ServerAddresses)
+    Log "… กำลังตั้ง IP ตายตัว (ถ้าออกเน็ตไม่ได้ จะย้อนกลับเป็นอัตโนมัติให้เอง)"
+    $okNet = $false
+    try {
+        Set-NetIPInterface -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -Dhcp Disabled
+        Get-NetRoute -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Remove-NetRoute -Confirm:$false
+        Get-NetIPAddress -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notlike '169.254.*' } | Remove-NetIPAddress -Confirm:$false
+        New-NetIPAddress -InterfaceIndex $a.ifIndex -IPAddress $global:RecIp -PrefixLength $global:RecPrefix -DefaultGateway $gw -ErrorAction Stop | Out-Null
+        Set-DnsClientServerAddress -InterfaceIndex $a.ifIndex -ServerAddresses @($gw, '1.1.1.1')
+        for ($i = 0; $i -lt 12 -and -not $okNet; $i++) {
+            Start-Sleep -Seconds 1
+            if ($i -ge 2) { $okNet = (Test-Reach $gw 1000) -and ((Test-Reach '1.1.1.1' 1500) -or (Test-Reach '8.8.8.8' 1500)) }
+        }
+    } catch { Log "✘ ตั้งค่าไม่สำเร็จ: $($_.Exception.Message)" }
+    if ($okNet) { Log "✔ ตั้ง IP = $($global:RecIp)/$($global:RecPrefix)  Gateway = $gw  DNS = $gw, 1.1.1.1 และทดสอบออกเน็ตผ่านแล้ว"; $global:Res.ok++ }
+    else {
+        Log '✘ ตั้ง IP แล้วออกเน็ตไม่ได้ กำลังย้อนกลับเป็นอัตโนมัติ (DHCP)…'
+        $global:Res.fail++
+        Set-Ipv4Auto
+    }
+}
+
+# =====================================================================
+#  มือถือผ่านสาย USB (adb)
+# =====================================================================
+$global:PkgName = 'com.wifibooster.pro'
+$global:AdbSerial = $null
+
+function Find-Adb {
+    $c = New-Object System.Collections.ArrayList
+    if ($env:WB_HOME) {
+        [void]$c.Add((Join-Path $env:WB_HOME 'platform-tools\adb.exe'))
+        [void]$c.Add((Join-Path $env:WB_HOME 'adb.exe'))
+        [void]$c.Add((Join-Path $env:WB_HOME '..\platform-tools\adb.exe'))
+        [void]$c.Add((Join-Path $env:WB_HOME '..\..\platform-tools\adb.exe'))
+    }
+    if ($env:LOCALAPPDATA) { [void]$c.Add((Join-Path $env:LOCALAPPDATA 'Android\Sdk\platform-tools\adb.exe')) }
+    foreach ($p in $c) { if (Test-Path -LiteralPath $p) { return (Resolve-Path -LiteralPath $p).Path } }
+    $g = Get-Command adb.exe -ErrorAction SilentlyContinue
+    if ($g) { return $g.Source }
+    return $null
+}
+
+function Adb-Run([string[]]$a) {
+    $adb = Find-Adb
+    if (-not $adb) { throw 'ไม่พบ adb.exe' }
+    $full = @()
+    if ($global:AdbSerial) { $full += @('-s', $global:AdbSerial) }
+    $full += $a
+    return (Get-Native $adb $full)
+}
+
+function Find-Apk {
+    foreach ($d in @($env:WB_HOME, (Join-Path $env:WB_HOME '..'), (Join-Path $env:WB_HOME '..\..\dist'))) {
+        if ($d) { $f = Join-Path $d 'WiFiBoosterPro.apk'; if (Test-Path -LiteralPath $f) { return (Resolve-Path -LiteralPath $f).Path } }
+    }
+    return $null
+}
+
+# เริ่มเซิร์ฟเวอร์ adb แบบแยกท่อ stdout ไม่งั้น adb ที่ค้างอยู่เบื้องหลังจะถือท่อไว้ ทำให้โปรแกรมรอไม่จบ
+function Start-AdbServer($adb) {
+    try { Start-Process -FilePath "$env:windir\System32\cmd.exe" -ArgumentList ('/c ""' + $adb + '" start-server >nul 2>&1"') -WindowStyle Hidden -Wait } catch {}
+}
+
+function Phone-Status([bool]$quiet) {
+    $r = @{ State = 'noadb'; Serial = ''; Model = ''; Android = ''; Installed = 0; Granted = 0 }
+    $adb = Find-Adb
+    if (-not $adb) {
+        Step 'phone' 'bad' 'โปรแกรม adb' 'ไม่พบ adb.exe — วางโฟลเดอร์ platform-tools ไว้ข้างไฟล์ .exe หรือกดดาวน์โหลดจากหน้านี้'
+        Emit 'PHONE' @('noadb', '', '', '', 0, 0); return $r
+    }
+    Step 'phone' 'ok' 'โปรแกรม adb' $adb
+    Start-AdbServer $adb
+    $lines = Get-Native $adb @('devices', '-l')
+    $devs = @()
+    foreach ($l in $lines) {
+        if ($l -match '^(\S+)\s+(device|unauthorized|offline|no permissions[^\s]*|recovery|sideload)\b(.*)$') { $devs += @{ Serial = $Matches[1]; State = $Matches[2]; Rest = $Matches[3].Trim() } }
+    }
+    if ($devs.Count -eq 0) {
+        Step 'phone' 'bad' 'พบมือถือ' 'ไม่พบเครื่องที่ต่อสาย ลอง: (1) ใช้สายที่ส่งข้อมูลได้ (2) เปลี่ยนโหมด USB เป็น "ถ่ายโอนไฟล์" (3) เปิด USB debugging (4) ติดตั้งไดรเวอร์ USB ของยี่ห้อมือถือ'
+        Emit 'PHONE' @('none', '', '', '', 0, 0); $r.State = 'none'; return $r
+    }
+    $d = $devs | Where-Object { $_.State -eq 'device' } | Select-Object -First 1
+    if (-not $d) {
+        $d = $devs[0]
+        if ($d.State -eq 'unauthorized') { Step 'phone' 'bad' 'พบมือถือ' "เจอเครื่อง $($d.Serial) แต่ยังไม่อนุญาต — ดูหน้าจอมือถือ แล้วแตะ 'อนุญาต/Allow' ที่ป๊อปอัป 'Allow USB debugging?' (ติ๊ก 'อนุญาตเสมอ' ด้วย)" }
+        elseif ($d.State -eq 'offline') { Step 'phone' 'bad' 'พบมือถือ' 'เครื่องขึ้นสถานะ offline — ถอดสาย ปิด-เปิด USB debugging แล้วเสียบใหม่' }
+        else { Step 'phone' 'bad' 'พบมือถือ' "สถานะเครื่อง: $($d.State) — ใช้งานไม่ได้ในสถานะนี้" }
+        Emit 'PHONE' @($d.State, $d.Serial, '', '', 0, 0); $r.State = $d.State; return $r
+    }
+    $global:AdbSerial = $d.Serial
+    $r.Serial = $d.Serial; $r.State = 'device'
+    if ($devs.Count -gt 1) { Step 'phone' 'warn' 'พบมือถือหลายเครื่อง' "ใช้เครื่อง $($d.Serial) (ถ้าไม่ใช่เครื่องที่ต้องการ ให้ถอดสายเครื่องอื่นออก)" }
+    $model = ((Adb-Run @('shell', 'getprop', 'ro.product.model')) -join '').Trim()
+    $brand = ((Adb-Run @('shell', 'getprop', 'ro.product.manufacturer')) -join '').Trim()
+    $ver = ((Adb-Run @('shell', 'getprop', 'ro.build.version.release')) -join '').Trim()
+    $r.Model = "$brand $model".Trim(); $r.Android = $ver
+    Step 'phone' 'ok' 'เชื่อมต่อมือถือสำเร็จ' "$($r.Model) · Android $ver · $($d.Serial)"
+    $pk = (Adb-Run @('shell', 'pm', 'list', 'packages', $global:PkgName)) -join "`n"
+    $r.Installed = [int]($pk -match "package:$([regex]::Escape($global:PkgName))\s*$|package:$([regex]::Escape($global:PkgName))\r?\n|package:$([regex]::Escape($global:PkgName))$")
+    if ($r.Installed) {
+        Step 'phone' 'ok' 'ติดตั้งแอป WiFi Booster Pro บนมือถือแล้ว'
+        $dump = (Adb-Run @('shell', 'dumpsys', 'package', $global:PkgName)) -join "`n"
+        $r.Granted = [int]($dump -match 'android\.permission\.WRITE_SECURE_SETTINGS: granted=true')
+        if ($r.Granted) { Step 'phone' 'ok' 'สิทธิ์ WRITE_SECURE_SETTINGS' 'ให้สิทธิ์แล้ว (โหมดตั้ง DNS ตรงใช้งานได้)' }
+        else { Step 'phone' 'warn' 'สิทธิ์ WRITE_SECURE_SETTINGS' 'ยังไม่ได้ให้สิทธิ์ — กด "ให้สิทธิ์"' }
+    }
+    else { Step 'phone' 'warn' 'ติดตั้งแอป WiFi Booster Pro บนมือถือแล้ว' 'ยังไม่พบแอปในมือถือ — กด "ติดตั้งแอป"' }
+    if ($brand -match 'Xiaomi|Redmi|POCO' -and -not $r.Granted) { Log 'ℹ มือถือ Xiaomi/Redmi/POCO: ต้องเปิด "USB debugging (Security settings)" ใน ตัวเลือกนักพัฒนา และล็อกอิน Mi Account ก่อน จึงจะให้สิทธิ์ผ่าน adb ได้' }
+    Emit 'PHONE' @('device', $r.Serial, $r.Model, $r.Android, $r.Installed, $r.Granted)
+    return $r
+}
+
+function Phone-Install {
+    $r = Phone-Status $true
+    if ($r.State -ne 'device') { $global:Res.fail++; return }
+    $apk = Find-Apk
+    if (-not $apk) { Step 'phone' 'bad' 'ไฟล์ WiFiBoosterPro.apk' 'ไม่พบไฟล์ .apk ข้างโปรแกรม — คัดลอก WiFiBoosterPro.apk มาไว้โฟลเดอร์เดียวกับ .exe'; $global:Res.fail++; return }
+    Log "… กำลังติดตั้ง $apk (รอสักครู่)"
+    $out = Adb-Run @('install', '-r', $apk)
+    foreach ($l in $out) { if ($l.Trim()) { Log "   $l" } }
+    if (($out -join ' ') -match 'Success') { Step 'phone' 'ok' 'ติดตั้งแอปสำเร็จ'; $global:Res.ok++ }
+    else {
+        $m = ($out -join ' ')
+        $hint = if ($m -match 'INSTALL_FAILED_USER_RESTRICTED') { 'มือถือ Xiaomi/Oppo/Vivo: เปิด "ติดตั้งผ่าน USB" ในตัวเลือกนักพัฒนา แล้วกดยอมรับบนมือถือ' } elseif ($m -match 'INSTALL_FAILED_UPDATE_INCOMPATIBLE') { 'ลายเซ็นไม่ตรงกับแอปเดิม ให้ถอนการติดตั้งแอปเก่าบนมือถือก่อน' } elseif ($m -match 'INSTALL_FAILED_OLDER_SDK') { 'Android ของมือถือเก่าเกินไป (ต้อง 6.0 ขึ้นไป)' } else { 'ดูข้อความด้านบน' }
+        Step 'phone' 'bad' 'ติดตั้งแอปไม่สำเร็จ' $hint; $global:Res.fail++
+    }
+    [void](Phone-Status $true)
+}
+
+function Phone-Grant {
+    $r = Phone-Status $true
+    if ($r.State -ne 'device') { $global:Res.fail++; return }
+    if (-not $r.Installed) { Step 'phone' 'bad' 'ให้สิทธิ์' 'ต้องติดตั้งแอปบนมือถือก่อน'; $global:Res.fail++; return }
+    $out = Adb-Run @('shell', 'pm', 'grant', $global:PkgName, 'android.permission.WRITE_SECURE_SETTINGS')
+    foreach ($l in $out) { if ($l.Trim()) { Log "   $l" } }
+    $dump = (Adb-Run @('shell', 'dumpsys', 'package', $global:PkgName)) -join "`n"
+    if ($dump -match 'android\.permission\.WRITE_SECURE_SETTINGS: granted=true') { Step 'phone' 'ok' 'ให้สิทธิ์สำเร็จ' 'ตรวจยืนยันจากมือถือแล้ว'; $global:Res.ok++ }
+    else {
+        $m = $out -join ' '
+        $hint = if ($m -match 'SecurityException|GRANT_RUNTIME_PERMISSIONS' -and ($m -match 'Oppo' -or $r.Model -match 'realme|oppo|oneplus')) { 'มือถือ Realme/Oppo/OnePlus: เข้า ตั้งค่า > ตัวเลือกนักพัฒนา เลื่อนลงล่างสุด เปิด "ปิดใช้งานการตรวจสอบสิทธิ์ (Disable permission monitoring)" แล้วกดให้สิทธิ์ใหม่ (ถ้าไม่เจอ ให้ปิด-เปิด USB debugging แล้วเสียบสายใหม่)' } elseif ($m -match 'SecurityException|GRANT_RUNTIME_PERMISSIONS') { 'มือถือไม่ยอมให้ adb ให้สิทธิ์: Xiaomi/Redmi/POCO ให้เปิด "USB debugging (Security settings)" แล้วลองใหม่ / ยี่ห้ออื่นดูตัวเลือก "Disable permission monitoring"' } elseif ($m -match 'Unknown permission|not a changeable') { 'Android รุ่นนี้ไม่รู้จักสิทธิ์นี้' } else { 'ดูข้อความ adb ด้านบน' }
+        Step 'phone' 'bad' 'ให้สิทธิ์ไม่สำเร็จ' $hint; $global:Res.fail++
+    }
+    [void](Phone-Status $true)
+}
+
+function Phone-All {
+    $r = Phone-Status $true
+    if ($r.State -ne 'device') { $global:Res.fail++; return }
+    if (-not $r.Installed) { Phone-Install; $r = Phone-Status $true; if (-not $r.Installed) { return } }
+    if (-not $r.Granted) { Phone-Grant } else { $global:Res.ok++ }
+}
+
+function Phone-Launch {
+    $r = Phone-Status $true
+    if ($r.State -ne 'device' -or -not $r.Installed) { return }
+    [void](Adb-Run @('shell', 'monkey', '-p', $global:PkgName, '-c', 'android.intent.category.LAUNCHER', '1'))
+    Step 'phone' 'ok' 'สั่งเปิดแอปบนมือถือแล้ว'
+}
+
+# =====================================================================
+#  บันทึกคุณภาพเน็ตเป็นระยะ (ประวัติ/กราฟ)
+# =====================================================================
+$global:HistFile = Join-Path $global:DataRoot 'history.csv'
+
+function Run-Monitor($interval) {
+    $iv = 30
+    if ($interval -match '^\d+$') { $iv = [Math]::Min(300, [Math]::Max(10, [int]$interval)) }
+    New-Item -ItemType Directory -Path $global:DataRoot -Force | Out-Null
+    try {
+        if (Test-Path $global:HistFile) {
+            $all = [IO.File]::ReadAllLines($global:HistFile)
+            if ($all.Count -gt 30000) { [IO.File]::WriteAllLines($global:HistFile, ($all | Select-Object -Last 20000)) }
+        }
+    } catch {}
+    Emit 'MON' @('start', $iv)
+    while ($true) {
+        try {
+            $a = Get-TargetAdapter
+            $w = if (Test-IsLan $a) { @{ Connected = ($a.Status -eq 'Up'); Signal = $null } } else { Get-WlanState }
+            $sig = if ($w.Signal -ne $null) { $w.Signal } else { -1 }
+            $gms = -1; $nms = -1
+            if ($a) {
+                $gw = Get-GatewayOf $a
+                if ($gw) { $r = Test-Host $gw $null 1000; if ($r) { $gms = $r.Ms } }
+            }
+            $r = Test-Host '1.1.1.1' 443 1500
+            if (-not $r) { $r = Test-Host '8.8.8.8' 443 1500 }
+            if ($r) { $nms = $r.Ms }
+            $ts = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds()
+            $conn = [int]$w.Connected
+            try { [IO.File]::AppendAllText($global:HistFile, "$ts,$sig,$gms,$nms,$conn`n") } catch {}
+            Emit 'MON' @('sample', $ts, $sig, $gms, $nms)
+        } catch { Emit 'MON' @('error', $_.Exception.Message) }
+        Start-Sleep -Seconds $iv
+    }
+}
+
+function Load-History($hours) {
+    $hr = 6
+    if ($hours -match '^\d+$') { $hr = [Math]::Min(168, [Math]::Max(1, [int]$hours)) }
+    $cut = [DateTimeOffset]::UtcNow.ToUnixTimeSeconds() - $hr * 3600
+    $rows = New-Object System.Collections.ArrayList
+    try {
+        if (Test-Path $global:HistFile) {
+            foreach ($l in [IO.File]::ReadAllLines($global:HistFile)) {
+                $f = $l.Split(',')
+                if ($f.Count -ge 5 -and $f[0] -match '^\d+$' -and [long]$f[0] -ge $cut) { [void]$rows.Add(@([long]$f[0], [int]$f[1], [int]$f[2], [int]$f[3], [int]$f[4])) }
+            }
+        }
+    } catch { Log "อ่านประวัติไม่ได้: $($_.Exception.Message)" }
+    if ($rows.Count -eq 0) { Emit 'HSUM' @(0, 0, 0, 0, 0, 0, 0, 0); return }
+    $size = [Math]::Ceiling($rows.Count / 120.0)
+    for ($i = 0; $i -lt $rows.Count; $i += $size) {
+        $end = [Math]::Min($rows.Count, $i + $size) - 1
+        $sg = @(); $gw = @(); $nt = @(); $drops = 0
+        for ($k = $i; $k -le $end; $k++) {
+            $x = $rows[$k]
+            if ($x[1] -ge 0) { $sg += $x[1] }
+            if ($x[2] -ge 0) { $gw += $x[2] }
+            if ($x[3] -ge 0) { $nt += $x[3] } else { $drops++ }
+        }
+        $avg = { param($v) if ($v.Count) { [int][Math]::Round(($v | Measure-Object -Average).Average) } else { -1 } }
+        Emit 'HIST' @($rows[$i][0], (& $avg $sg), (& $avg $gw), (& $avg $nt), $drops)
+    }
+    $ok = @($rows | Where-Object { $_[3] -ge 0 } | ForEach-Object { $_[3] })
+    $drop = $rows.Count - $ok.Count
+    $sgv = @($rows | Where-Object { $_[1] -ge 0 } | ForEach-Object { $_[1] })
+    $avgN = 0; $p95 = 0; $maxN = 0
+    if ($ok.Count) {
+        $avgN = [int][Math]::Round(($ok | Measure-Object -Average).Average)
+        $sorted = @($ok | Sort-Object)
+        $p95 = $sorted[[Math]::Min($sorted.Count - 1, [int][Math]::Floor($sorted.Count * 0.95))]
+        $maxN = $sorted[$sorted.Count - 1]
+    }
+    $avgS = if ($sgv.Count) { [int][Math]::Round(($sgv | Measure-Object -Average).Average) } else { -1 }
+    Emit 'HSUM' @($rows.Count, $drop, $avgN, $p95, $maxN, $avgS, $rows[0][0], $rows[$rows.Count - 1][0])
+}
+
+# =====================================================================
+#  โปรไฟล์ตามโปรแกรม: เปิดโปรแกรมที่กำหนด -> ใช้โหมดนั้นอัตโนมัติ / ปิดโปรแกรม -> คืนค่าเฉพาะที่เราเปลี่ยนให้
+# =====================================================================
+$global:RulesFile = Join-Path $global:DataRoot 'rules.txt'
+$global:RulesActive = Join-Path $global:DataRoot 'rules.active'
+
+function Read-Rules {
+    $r = @()
+    try {
+        if (Test-Path $global:RulesFile) {
+            foreach ($l in [IO.File]::ReadAllLines($global:RulesFile)) {
+                if ($l -match '^([A-Za-z0-9._ -]{1,40})\|(balanced|game|stable|save)$') { $r += , @($Matches[1], $Matches[2]) }
+            }
+        }
+    } catch {}
+    return $r
+}
+function Load-Rules { foreach ($r in (Read-Rules)) { Emit 'RULE' @($r[0], $r[1]) } }
+function Save-Rules($spec) {
+    New-Item -ItemType Directory -Path $global:DataRoot -Force | Out-Null
+    $out = @()
+    foreach ($x in ("$spec" -split ',')) {
+        if ($x -match '^\s*([A-Za-z0-9._ -]{1,40}?)(\.exe)?:(balanced|game|stable|save)\s*$') { $out += "$($Matches[1].Trim())|$($Matches[3])" }
+    }
+    [IO.File]::WriteAllLines($global:RulesFile, [string[]]$out)
+    Log "✔ บันทึกโปรไฟล์ตามโปรแกรมแล้ว ($($out.Count) รายการ)"
+}
+function Get-ModeIds($mode) {
+    switch ($mode) { 'game' { return $global:PresetGame } 'stable' { return $global:PresetStable } 'save' { return $global:PresetSave } default { return $global:PresetBalanced } }
+}
+function Write-ActiveFile($active) {
+    $lines = @(); foreach ($k in $active.Keys) { $lines += "$k|$($active[$k] -join ',')" }
+    try { [IO.File]::WriteAllLines($global:RulesActive, [string[]]$lines) } catch {}
+}
+function Revert-Ids($ids) {
+    foreach ($id in $ids) {
+        $t = $global:Tweaks | Where-Object { $_.Id -eq $id } | Select-Object -First 1
+        if ($t) { try { Revert-Tweak $t } catch { Log "↩ คืนค่า $($t.Name) ไม่สำเร็จ: $($_.Exception.Message)" } }
+    }
+}
+function Run-Rules {
+    New-Item -ItemType Directory -Path $global:DataRoot -Force | Out-Null
+    # ถ้าโปรแกรมถูกปิดไปตอนที่ยังใช้โปรไฟล์ค้างอยู่ ให้คืนค่าที่เหลือก่อน
+    try {
+        if (Test-Path $global:RulesActive) {
+            foreach ($l in [IO.File]::ReadAllLines($global:RulesActive)) {
+                if ($l -match '^[^|]+\|(.+)$') { Revert-Ids ($Matches[1] -split ','); Log '↩ คืนค่าที่ค้างจากครั้งก่อน' }
+            }
+            Remove-Item $global:RulesActive -ErrorAction SilentlyContinue
+        }
+    } catch {}
+    $active = @{}
+    Emit 'RULESTATE' @('', 'start')
+    Log '🎮 โปรไฟล์ตามโปรแกรมเริ่มทำงาน'
+    while ($true) {
+        try {
+            $running = @(Get-Process -ErrorAction SilentlyContinue | ForEach-Object { $_.ProcessName.ToLower() })
+            $rules = Read-Rules
+            $names = @($rules | ForEach-Object { $_[0].ToLower() })
+            foreach ($r in $rules) {
+                $n = $r[0].ToLower()
+                $on = $running -contains $n
+                if ($on -and -not $active.ContainsKey($n)) {
+                    $ids = @()
+                    foreach ($id in (Get-ModeIds $r[1])) {
+                        $t = $global:Tweaks | Where-Object { $_.Id -eq $id } | Select-Object -First 1
+                        if (-not $t) { continue }
+                        if (Get-Unsupported $t) { continue }
+                        try { if (Test-Tweak $t) { continue } } catch {}
+                        try { Backup-Tweaks @($t); Apply-Tweak $t; $ids += $id } catch { Log "✘ $($t.Name): $($_.Exception.Message)" }
+                    }
+                    $active[$n] = $ids
+                    Write-ActiveFile $active
+                    Log "🎮 พบ $($r[0]) -> ใช้โหมด $($r[1]) ($($ids.Count) รายการ)"
+                    Emit 'RULESTATE' @($r[0], 'active')
+                }
+                elseif (-not $on -and $active.ContainsKey($n)) {
+                    Revert-Ids $active[$n]
+                    $active.Remove($n)
+                    Write-ActiveFile $active
+                    Log "🎮 $($r[0]) ปิดแล้ว -> คืนค่าที่เคยปรับ"
+                    Emit 'RULESTATE' @($r[0], 'idle')
+                }
+            }
+            # กฎที่ถูกลบออกขณะยังใช้งานอยู่
+            foreach ($k in @($active.Keys)) {
+                if ($names -notcontains $k) { Revert-Ids $active[$k]; $active.Remove($k); Write-ActiveFile $active; Emit 'RULESTATE' @($k, 'idle') }
+            }
+            if ($active.Count -eq 0 -and (Test-Path $global:RulesActive)) { Remove-Item $global:RulesActive -ErrorAction SilentlyContinue }
+        } catch { Log "🎮 $($_.Exception.Message)" }
+        Start-Sleep -Seconds 5
+    }
+}
+
+# =====================================================================
+#  ตัวรับคำสั่ง
+# =====================================================================
+$CF = @('1.1.1.1', '1.0.0.1')
+function Sel-Tweaks($csv) { $ids = "$csv" -split ','; return @($global:Tweaks | Where-Object { $ids -contains $_.Id }) }
+function Load-Driver {
+    $a = Need-Wifi
+    foreach ($p in @(Get-NetAdapterAdvancedProperty -Name $a.Name)) { Emit 'DRV' (@($p.DisplayName, $p.DisplayValue) + @($p.ValidDisplayValues)) }
+}
+function Load-Profiles {
+    $found = 0
+    $lines = Get-Native 'netsh' @('wlan', 'show', 'profiles')
+    foreach ($l in $lines) {
+        if ($l -match '^\s*(All User Profile|User Profile)\s*:\s*(.+?)\s*$') { Emit 'PROF' @($Matches[2]); $found++ }
+    }
+    if ($found -eq 0) {
+        # Windows ภาษาอื่น: ชื่อหัวข้อไม่ใช่ภาษาอังกฤษ ใช้รูปแบบ "<ช่องว่าง> ป้ายชื่อ : ชื่อโปรไฟล์"
+        foreach ($l in $lines) { if ($l -match '^\s{2,}[^:]+:\s*(\S.*?)\s*$') { Emit 'PROF' @($Matches[1]) } }
+    }
+    $w = Get-WlanState
+    Emit 'WLAN' @([int]$w.Connected, "$($w.Profile)", "$($w.Signal)")
+}
+
+$action = $env:WB_ACTION
+$a1 = $env:WB_A1
+$a2 = $env:WB_A2
+try {
+    switch ($action) {
+        'info'      { $a = Get-TargetAdapter; if ($a) { Emit 'ADAPTER' @($a.InterfaceDescription, $a.Status, $(if (Test-IsLan $a) { 'lan' } else { 'wifi' })) } else { Emit 'ADAPTER' @('ไม่พบการ์ดเครือข่าย', '-', 'none') }; Send-Link }
+        'upd_check' { Check-Update $a1 }
+        'preflight' { Run-Preflight }
+        'report_info' { Run-Report }
+        'link_get'  { Send-Link }
+        'link_set'  {
+            if ($a1 -notin 'auto', 'wifi', 'lan') { throw 'โหมดการ์ดไม่ถูกต้อง' }
+            if (-not (Test-Path $global:DataRoot)) { New-Item -ItemType Directory -Path $global:DataRoot -Force | Out-Null }
+            Set-Content -Path $global:LinkFile -Value $a1 -Encoding ASCII
+            Log "✔ เลือกการ์ดที่ใช้: $a1"; Send-Link
+        }
+        'lan_info'  { Lan-Info }
+        'tweaks'    {
+            foreach ($t in $global:Tweaks) { Emit 'TWEAK' @($t.Id, $t.Group, $t.Name, $t.Risk, $t.Desc) }
+            Emit 'PRESET' @('balanced', ($global:PresetBalanced -join ','))
+            Emit 'PRESET' @('game', ($global:PresetGame -join ','))
+            Emit 'PRESET' @('stable', ($global:PresetStable -join ','))
+            Emit 'PRESET' @('save', ($global:PresetSave -join ','))
+            Send-Support; Refresh-Tweaks; Send-Checks
+        }
+        'caps'      { Send-Caps; Send-Checks }
+        'checks'    { Refresh-Tweaks; Send-Checks }
+        'wd_pref'   { New-Item -ItemType Directory -Path $global:DataRoot -Force | Out-Null; $f = Join-Path $global:DataRoot 'watchdog.on'; if ($a1 -eq 'on') { Set-Content -Path $f -Value '1' } else { Remove-Item -Path $f -ErrorAction SilentlyContinue }; Log "ตั้ง Watchdog = $a1" }
+        'wd_run'    { Run-Watchdog $a1 }
+        'rules_run' { Run-Rules }
+        'vpn_run'   { Run-Vpn $a1 }
+        'vpn_env'   { Vpn-Env }
+        'vpn_ping'  { Vpn-Ping $a1 }
+        'vpn_geo'   { Vpn-GeoAll }
+        'vpn_list'  { Vpn-List }
+        'vpn_del'   { Vpn-Delete $a1; Vpn-List }
+        'rules_load' { Load-Rules }
+        'rules_save' { Save-Rules $a1 }
+        'rules_pref' { New-Item -ItemType Directory -Path $global:DataRoot -Force | Out-Null; $f = Join-Path $global:DataRoot 'rules.on'; if ($a1 -eq 'on') { Set-Content -Path $f -Value '1' } else { Remove-Item -Path $f -ErrorAction SilentlyContinue } }
+        'mon_run'   { Run-Monitor $a1 }
+        'mon_pref'  { New-Item -ItemType Directory -Path $global:DataRoot -Force | Out-Null; $f = Join-Path $global:DataRoot 'monitor.on'; if ($a1 -eq 'on') { Set-Content -Path $f -Value '1' } else { Remove-Item -Path $f -ErrorAction SilentlyContinue } }
+        'hist_load' { Load-History $a1 }
+        'hist_clear' { Remove-Item -Path $global:HistFile -ErrorAction SilentlyContinue; Log '✔ ล้างประวัติแล้ว' }
+        'game_list' { List-Games }
+        'game_ping' { Ping-Game $a1 }
+        'ip_precheck' { $global:RecIp = $a1; [void](Precheck-Ip $a1) }
+        'phone_status'  { [void](Phone-Status $false) }
+        'phone_install' { Phone-Install }
+        'phone_grant'   { Phone-Grant }
+        'phone_all'     { Phone-All }
+        'phone_launch'  { Phone-Launch }
+        'quick'     { Log '== โหมดด่วน =='; Clear-NetCaches; Renew-Ip }
+        'balanced'  { Log '== โหมดสมดุล =='; Apply-Ids $global:PresetBalanced; Set-Dns $CF 'Cloudflare' }
+        'game'      { Log '== โหมดเล่นเกม =='; Apply-Ids $global:PresetGame; Set-Dns $CF 'Cloudflare'; Log 'ลองรีสตาร์ท Wi-Fi/เครื่องเพื่อให้ครบทุกค่า' }
+        'stable'    { Log '== โหมดแก้ไม่เสถียร =='; Apply-Ids $global:PresetStable; Restart-WlanSvc; [void](Apply-DriverRecommended $true) }
+        'save'      { Log '== โหมดประหยัดเน็ต =='; Apply-Ids $global:PresetSave }
+        'deep'      { Log '== ล้างลึก =='; Reset-Stack }
+        'allsafe'   { Log '== ทำทุกอย่าง =='; Apply-Ids ($global:PresetBalanced + $global:PresetStable); Set-Dns $CF 'Cloudflare'; [void](Apply-DriverRecommended $false); Restart-Wifi }
+        'revertall' { Revert-All }
+        'restartwifi' { Restart-Wifi }
+        'dns_cf'    { Set-Dns $CF 'Cloudflare' }
+        'dns_google'{ Set-Dns @('8.8.8.8', '8.8.4.4') 'Google' }
+        'dns_quad9' { Set-Dns @('9.9.9.9', '149.112.112.112') 'Quad9' }
+        'dns_doh'   { Set-Dns $CF 'Cloudflare'; foreach ($ip in $CF) { Enable-Doh $ip 'https://cloudflare-dns.com/dns-query' } }
+        'dns_auto'  { Reset-DnsAuto }
+        'dns_bench' { Test-DnsSpeed }
+        'dns_flush' { Flush-Dns }
+        'dns_show'  { $a = Need-Wifi; Get-DnsClientServerAddress -InterfaceIndex $a.ifIndex | Where-Object { $_.AddressFamily -eq 2 } | ForEach-Object { Log "   DNS IPv4: $(if ($_.ServerAddresses) { $_.ServerAddresses -join ', ' } else { '(อัตโนมัติ)' })" } }
+        'tw_apply'  { $sel = Sel-Tweaks $a1; Backup-Tweaks $sel; foreach ($t in $sel) { Apply-One $t }; Refresh-Tweaks; Log 'บางค่าต้องรีสตาร์ทเครื่องหรือเชื่อมต่อ Wi-Fi ใหม่จึงจะเห็นผล' }
+        'tw_revert' { foreach ($t in (Sel-Tweaks $a1)) { Revert-One $t }; Refresh-Tweaks }
+        'tw_status' { Refresh-Tweaks }
+        'drv_load'  { Load-Driver }
+        'drv_set'   {
+            $a = Need-Wifi
+            try {
+                Set-NetAdapterAdvancedProperty -Name $a.Name -DisplayName $a1 -DisplayValue $a2 -ErrorAction Stop
+                Start-Sleep -Seconds 3
+                $now = (Get-NetAdapterAdvancedProperty -Name $a.Name -DisplayName $a1 -ErrorAction SilentlyContinue).DisplayValue
+                if ($now -eq $a2) { Step 'driver' 'ok' $a1 $a2; $global:Res.ok++ } else { Step 'driver' 'warn' $a1 "สั่งแล้วแต่ค่าที่อ่านกลับมาเป็น '$now'"; $global:Res.ok++ }
+            } catch { Step 'driver' 'bad' $a1 $_.Exception.Message; $global:Res.fail++ }
+            Load-Driver
+        }
+        'drv_rec'   { Log '== ตั้งค่าไดรเวอร์ตามที่แนะนำ =='; [void](Apply-DriverRecommended $true); Load-Driver }
+        'drv_reset' { $a = Need-Wifi; Reset-NetAdapterAdvancedProperty -Name $a.Name -DisplayName '*' -ErrorAction Stop; Step 'driver' 'ok' 'รีเซ็ตค่าไดรเวอร์เป็นค่าเริ่มต้น'; $global:Res.ok++; Start-Sleep -Seconds 3; Load-Driver }
+        'prof_load' { Load-Profiles }
+        'prof_top'  { $a = Need-Wifi; Run-Native 'netsh' @('wlan', 'set', 'profileorder', "name=$a1", "interface=$($a.Name)", 'priority=1'); Load-Profiles }
+        'prof_auto' { Run-Native 'netsh' @('wlan', 'set', 'profileparameter', "name=$a1", 'connectionmode=auto') }
+        'prof_manual' { Run-Native 'netsh' @('wlan', 'set', 'profileparameter', "name=$a1", 'connectionmode=manual') }
+        'prof_unmetered' { Run-Native 'netsh' @('wlan', 'set', 'profileparameter', "name=$a1", 'cost=Unrestricted') }
+        'prof_key'  { $k = (Get-Native 'netsh' @('wlan', 'show', 'profile', "name=$a1", 'key=clear')) | Where-Object { $_ -match 'Key Content' }; if ($k) { Log "รหัสผ่านของ $a1 : $(($k -split ':', 2)[1].Trim())" } else { Log "ℹ ไม่พบรหัสผ่านของ $a1" } }
+        'prof_del'  { Run-Native 'netsh' @('wlan', 'delete', 'profile', "name=$a1"); Load-Profiles }
+        'wlansvc'   { Restart-WlanSvc }
+        'ip_all'    { Set-Ipv4Auto; Check-Ipv4; Scan-Ipv4 }
+        'ip_check'  { Check-Ipv4 }
+        'ip_scan'   { Scan-Ipv4 }
+        'ip_static' { $c = Get-Ipv4Ctx; if (-not $c.Ip) { throw 'ยังไม่มี IPv4' }; $global:RecIp = $a1; $global:RecPrefix = $c.Ip.PrefixLength; Apply-StaticRec }
+        'ip_auto'   { Set-Ipv4Auto; Check-Ipv4 }
+        'conn'      { Show-Conn }
+        'channels'  { Scan-Channels }
+        'ping'      { Test-Ping }
+        'speed'     { Test-Speed }
+        'wlanreport'{ Show-WlanReport }
+        'adapter'   { Show-AdapterInfo }
+        'proxy'     { Show-Proxy }
+        'proxyreset'{ Run-Native 'netsh' @('winhttp', 'reset', 'proxy') }
+        'reg_tcpip' { Open-Regedit 'Computer\HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters' }
+        'reg_policy'{ Open-Regedit 'Computer\HKEY_LOCAL_MACHINE\SOFTWARE\Policies\Microsoft\Windows' }
+        'gpedit'    { Open-Gpedit }
+        'devmgmt'   { Start-Process devmgmt.msc }
+        'ncpa'      { Start-Process ncpa.cpl }
+        'services'  { Start-Process services.msc }
+        'wifisettings' { Start-Process 'ms-settings:network-wifi' }
+        'restorepoint' { New-RestorePoint }
+        'backupdir' { New-Item -ItemType Directory -Path $global:BackupRoot -Force | Out-Null; Start-Process explorer.exe $global:BackupRoot }
+        'restorebackup' { Restore-Backup }
+        default     { throw "ไม่รู้จักคำสั่ง: $action" }
+    }
+    if ($global:RecIp -and $action -in 'ip_all', 'ip_scan') { Emit 'REC' @($global:RecIp) }
+    if ($action -notin 'wd_run', 'mon_run', 'rules_run', 'vpn_run') { Send-Result }
+} catch {
+    Log "✘ ผิดพลาด: $($_.Exception.Message)"
+    exit 1
+}

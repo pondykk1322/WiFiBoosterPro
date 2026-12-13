@@ -1,0 +1,147 @@
+/* ตัวช่วยร่วมของ UI ทั้งคอมและมือถือ
+   ข้อความทุกอย่างใส่ผ่าน textContent เท่านั้น เพราะชื่อ Wi-Fi/แอป เป็นข้อมูลจากภายนอก */
+const ICONS = {
+  wifi:'M2.5 9a14 14 0 0 1 19 0M5.8 12.6a9.2 9.2 0 0 1 12.4 0M9.2 16.1a4.4 4.4 0 0 1 5.6 0M12 19.6h.01',
+  bolt:'M13 2 4 14h7l-1 8 9-12h-7z', globe:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18',
+  sliders:'M4 6h10M18 6h2M4 12h2M10 12h10M4 18h12M16 4v4M8 10v4M18 16v4', chip:'M7 7h10v10H7zM10 2v3M14 2v3M10 19v3M14 19v3M2 10h3M2 14h3M19 10h3M19 14h3',
+  bookmark:'M6 3h12v18l-6-4-6 4z', hash:'M5 9h14M4 15h14M10 4 8 20M16 4l-2 16', pulse:'M3 12h4l3-8 4 16 3-8h4',
+  tool:'M14.5 6.5a4 4 0 0 0-5 5L3 18l3 3 6.5-6.5a4 4 0 0 0 5-5L15 12l-3-3z', game:'M7 8h10a5 5 0 0 1 4.6 7c-1 2.5-3 2.500-5 0H7.4c-2 2.500-4 2.500-5 0A5 5 0 0 1 7 8M7 11v3M5.5 12.500h3M16 12h.01',
+  shield:'M12 3 4 6v6c0 5 3.500 8 8 9 4.500-1 8-4 8-9V6z', leaf:'M5 19C4 9 10 4 20 4c0 10-6 16-15 15M5 19l8-8',
+  refresh:'M20 11a8 8 0 0 0-14-4L4 9M4 4v5h5M4 13a8 8 0 0 0 14 4l2-2M20 20v-5h-5', undo:'M9 14 4 9l5-5M4 9h10a6 6 0 0 1 0 12h-3',
+  plus:'M12 5v14M5 12h14', x:'M6 6l12 12M18 6 6 18', plug:'M9 2v6M15 2v6M7 8h10v4a5 5 0 0 1-10 0zM12 17v5', clock:'M12 7v5l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18', info:'M12 11v6M12 7.500v.01M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18',
+  trash:'M4 7h16M9 7V4h6v3M6 7l1 14h10l1-14', check:'M5 12.500 10 17l9-10', chevron:'M9 5l7 7-7 7', search:'M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14M21 21l-5-5',
+  gauge:'M4 18a9 9 0 1 1 16 0M12 14l4-5', download:'M12 3v12M7 11l5 5 5-5M5 21h14', block:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M5.700 5.700l12.600 12.600',
+  apps:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z', gear:'M12 8.500a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2',
+  phone:'M8 2h8a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1M11 18h2',
+  file:'M6 3h8l5 5v13H6zM14 3v5h5', power:'M12 3v9M7 6a8 8 0 1 0 10 0', copy:'M9 9h11v11H9zM5 15H4V4h11v1', list:'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01'
+};
+function icon(name){
+  const ns='http://www.w3.org/2000/svg', s=document.createElementNS(ns,'svg'), p=document.createElementNS(ns,'path');
+  s.setAttribute('viewBox','0 0 24 24'); s.setAttribute('class','i'); s.setAttribute('aria-hidden','true');
+  p.setAttribute('d',ICONS[name]||ICONS.wifi); s.appendChild(p); return s;
+}
+/* h('div.a.b', {onclick}, child, 'text') */
+function h(tag, props, ...kids){
+  const [name,...cls]=tag.split('.'), e=document.createElement(name||'div');
+  if(cls.length) e.className=cls.join(' ');
+  for(const k in props||{}){
+    const v=props[k];
+    if(v==null||v===false) continue;
+    if(k.startsWith('on')) e.addEventListener(k.slice(2),v);
+    else if(k in e) e[k]=v; else e.setAttribute(k,v);
+  }
+  for(const k of kids.flat(Infinity)) if(k!=null&&k!==false) e.append(k.nodeType?k:String(k));
+  return e;
+}
+const btn=(label,fn,kind='',ico)=>h('button.btn'+(kind?'.'+kind.split(' ').join('.'):''),{onclick:fn},ico&&icon(ico),label);
+const row=(ico,title,desc,fn,tone)=>h('button.row',{onclick:fn},h('span.ico'+(tone?'.'+tone:''),null,icon(ico)),h('span.grow',null,h('b',null,title),h('small',null,desc)),h('span.chev',null,icon('chevron')));
+const tile=(ico,title,desc,fn,tone)=>h('button.tile',{onclick:fn},h('span.ico'+(tone?'.'+tone:''),null,icon(ico)),h('b',null,title),h('small',null,desc));
+const radar=ico=>h('div.radar',null,h('i'),h('i'),h('i'),h('span',null,icon(ico||'wifi')));
+
+function toast(text,tone){
+  document.querySelectorAll('.toast').forEach(t=>t.remove());
+  const t=h('div.toast'+(tone?'.'+tone:''),{role:'status'},text);
+  document.body.append(t); setTimeout(()=>t.remove(),2800);
+}
+function confirmBox(title,message,okText){
+  return new Promise(done=>{
+    const close=v=>{shade.remove();done(v)};
+    const cancel=btn('ยกเลิก',()=>close(false));
+    const shade=h('div.shade',{onclick:e=>{if(e.target===shade)close(false)},onkeydown:e=>{if(e.key==='Escape')close(false)}},
+      h('div.modal',{role:'dialog'},h('h1',null,title),h('p',null,message),h('div.bar',null,cancel,btn(okText||'ดำเนินการ',()=>close(true),'primary'))));
+    document.body.append(shade); cancel.focus();
+  });
+}
+document.addEventListener('pointerdown',e=>{
+  const t=e.target.closest('.btn,.tile,button.row'); if(!t) return;
+  const r=t.getBoundingClientRect(), d=Math.max(r.width,r.height)*2, s=h('span.ripple');
+  s.style.cssText=`width:${d}px;height:${d}px;left:${e.clientX-r.left-d/2}px;top:${e.clientY-r.top-d/2}px`;
+  t.append(s); setTimeout(()=>s.remove(),600);
+});
+
+/* แสงตามเมาส์ */
+document.addEventListener('pointermove',e=>{
+  const t=e.target.closest&&e.target.closest('.tile,button.row'); if(!t) return;
+  const r=t.getBoundingClientRect(); t.style.setProperty('--mx',(e.clientX-r.left)+'px'); t.style.setProperty('--my',(e.clientY-r.top)+'px');
+});
+
+/* ธีม สว่าง/มืด (ใช้ร่วมกันทั้งคอมและมือถือ) */
+function getTheme(){
+  let t=(window.__prefs&&window.__prefs.theme)||null;
+  if(!t){ try{ t=localStorage.getItem('theme'); }catch(e){} }
+  if(t==='light'||t==='dark') return t;
+  return (window.matchMedia&&matchMedia('(prefers-color-scheme: light)').matches)?'light':'dark';
+}
+function setTheme(t){
+  document.documentElement.dataset.theme=t;
+  if(window.__prefs) window.__prefs.theme=t;
+  try{ localStorage.setItem('theme',t); }catch(e){}
+  try{ if(window.chrome&&chrome.webview) chrome.webview.postMessage(JSON.stringify({cmd:'pref',key:'theme',val:t})); }catch(e){}
+}
+function currentTheme(){ return document.documentElement.dataset.theme||getTheme(); }
+document.documentElement.dataset.theme=getTheme();
+ICONS.sun='M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.500 1.500M17.500 17.500 19 19M19 5l-1.500 1.500M6.500 17.500 5 19';
+ICONS.moon='M20 14.500A8.500 8.500 0 1 1 9.500 4a7 7 0 0 0 10.500 10.500';
+ICONS.history='M3 12a9 9 0 1 0 3-6.700L3 8M3 3v5h5M12 7v5l3 2';
+
+/* กราฟเส้นแบบง่าย: series=[{pts:[ตัวเลข|null],color,label}] , bad=[index ที่หลุด] */
+function lineChart(series,o={}){
+  const ns='http://www.w3.org/2000/svg', W=640, H=o.h||190, L=38, R=10, T=10, B=22;
+  const svg=document.createElementNS(ns,'svg'); svg.setAttribute('viewBox',`0 0 ${W} ${H}`); svg.setAttribute('class','chart'); svg.setAttribute('role','img');
+  if(o.label) svg.setAttribute('aria-label',o.label);
+  const add=(tag,at,txt)=>{ const e=document.createElementNS(ns,tag); for(const k in at) e.setAttribute(k,at[k]); if(txt!=null) e.textContent=txt; svg.appendChild(e); return e; };
+  const n=Math.max(2,...series.map(s=>s.pts.length));
+  let max=o.max||Math.max(10,...series.flatMap(s=>s.pts.filter(v=>v!=null)));
+  if(!o.max) max=Math.ceil(max/10)*10;
+  const x=i=>L+(W-L-R)*i/(n-1), y=v=>T+(H-T-B)*(1-Math.min(v,max)/max);
+  for(let k=0;k<=4;k++){ const v=max*k/4, yy=y(v); add('line',{x1:L,x2:W-R,y1:yy,y2:yy,class:'grid'}); add('text',{x:L-6,y:yy+4,'text-anchor':'end'},String(Math.round(v))); }
+  (o.bad||[]).forEach(i=>add('rect',{x:x(i)-2,y:T,width:4,height:H-T-B,fill:'var(--bad)',opacity:.28}));
+  for(const s of series){
+    let d='', pen=false;
+    s.pts.forEach((v,i)=>{ if(v==null){ pen=false; return; } d+=(pen?'L':'M')+x(i).toFixed(1)+' '+y(v).toFixed(1)+' '; pen=true; });
+    add('path',{d,class:'ln',stroke:s.color});
+  }
+  (o.xlabels||[]).forEach(([i,t])=>add('text',{x:x(i),y:H-6,'text-anchor':i===0?'start':i===n-1?'end':'middle'},t));
+  return svg;
+}
+
+
+/* เมนูเลือกแบบเลื่อนไหล (แทน <select> ของระบบ) opts=[[ค่า,ข้อความ],...] */
+function dropdown(opts,value,onchange,label){
+  let cur=value, pop=null, act=-1;
+  const el=h('button.dd',{type:'button','aria-label':label||'','aria-haspopup':'listbox','aria-expanded':'false'});
+  const text=()=>{ const o=opts.find(x=>String(x[0])===String(cur)); return o?o[1]:String(cur); };
+  const paint=()=>el.replaceChildren(h('span',null,text()),icon('chevron'));
+  Object.defineProperty(el,'value',{get:()=>cur,set:v=>{cur=v;paint();}});
+  const close=()=>{
+    if(!pop) return; const p=pop; pop=null; p.classList.remove('in'); setTimeout(()=>p.remove(),170);
+    document.removeEventListener('pointerdown',away,true); document.removeEventListener('keydown',key,true); el.setAttribute('aria-expanded','false');
+  };
+  const away=e=>{ if(pop&&!pop.contains(e.target)&&!el.contains(e.target)) close(); };
+  const mark=()=>{ [...pop.children].forEach((c,i)=>c.classList.toggle('act',i===act)); if(pop.children[act]) pop.children[act].scrollIntoView({block:'nearest'}); };
+  const pick=i=>{ cur=opts[i][0]; paint(); close(); el.focus(); if(onchange) onchange(cur); };
+  const key=e=>{
+    if(e.key==='Escape'){ e.preventDefault(); close(); el.focus(); }
+    else if(e.key==='ArrowDown'){ e.preventDefault(); act=Math.min(opts.length-1,act+1); mark(); }
+    else if(e.key==='ArrowUp'){ e.preventDefault(); act=Math.max(0,act-1); mark(); }
+    else if(e.key==='Enter'&&act>=0){ e.preventDefault(); pick(act); }
+  };
+  const open=()=>{
+    document.querySelectorAll('.ddpop').forEach(x=>x.remove());
+    act=Math.max(0,opts.findIndex(x=>String(x[0])===String(cur)));
+    pop=h('div.ddpop',{role:'listbox'},opts.map((o,i)=>h('button.ddopt'+(String(o[0])===String(cur)?'.on':''),{type:'button',role:'option',onclick:()=>pick(i)},h('span',null,o[1]),String(o[0])===String(cur)?icon('check'):null)));
+    document.body.append(pop);
+    const r=el.getBoundingClientRect(), w=Math.max(r.width,170);
+    pop.style.minWidth=w+'px';
+    const ph=Math.min(pop.scrollHeight,320), below=innerHeight-r.bottom-10, up=below<ph&&r.top>below;
+    pop.style.left=Math.max(8,Math.min(r.left,innerWidth-w-8))+'px';
+    if(up){ pop.style.bottom=(innerHeight-r.top+6)+'px'; pop.style.transformOrigin='bottom'; } else pop.style.top=(r.bottom+6)+'px';
+    pop.style.maxHeight=Math.max(120,up?r.top-16:below)+'px';
+    requestAnimationFrame(()=>pop.classList.add('in'));
+    el.setAttribute('aria-expanded','true'); mark();
+    document.addEventListener('pointerdown',away,true); document.addEventListener('keydown',key,true);
+  };
+  el.addEventListener('click',()=>pop?close():open());
+  paint();
+  return el;
+}

@@ -1,0 +1,37 @@
+name: build-check
+on:
+  push:
+  pull_request:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: ตรวจไวยากรณ์ JavaScript
+        run: |
+          for f in windows/web/app.js common/ui.js android/web/app.js; do [ -f "$f" ] && node --check "$f"; done
+      - name: ตรวจไวยากรณ์ PowerShell
+        shell: pwsh
+        run: |
+          $e=$null;$t=$null
+          [void][System.Management.Automation.Language.Parser]::ParseFile("$PWD/windows/engine.ps1",[ref]$t,[ref]$e)
+          if($e.Count){ $e | ForEach-Object { Write-Error "$($_.Extent.StartLineNumber): $($_.Message)" }; exit 1 }
+          Write-Host 'engine.ps1 PARSE OK'
+      - name: ติดตั้ง Mono
+        run: sudo apt-get update && sudo apt-get install -y mono-mcs
+      - name: คอมไพล์โปรแกรมหลัก
+        run: |
+          L=windows/lib
+          mkdir -p out
+          mcs -sdk:4.5 -codepage:65001 -target:winexe -platform:x64 -out:out/WiFiBoosterPro.exe \
+            -r:$L/Microsoft.Web.WebView2.Core.dll -r:$L/Microsoft.Web.WebView2.WinForms.dll \
+            -r:System.Windows.Forms.dll -r:System.Drawing.dll -r:System.Web.Extensions.dll \
+            -resource:windows/engine.ps1,engine.ps1 -resource:windows/web/index.html,index.html \
+            -resource:windows/web/app.js,app.js -resource:common/ui.css,ui.css -resource:common/ui.js,ui.js \
+            windows/Program.cs
+      - name: คอมไพล์ตัวติดตั้ง
+        run: |
+          python3 -c "import zipfile;zipfile.ZipFile('/tmp/p.zip','w').writestr('x.txt','x')"
+          mcs -sdk:4.5 -codepage:65001 -target:winexe -platform:x64 -out:out/Setup.exe \
+            -r:System.Windows.Forms.dll -r:System.Drawing.dll -r:System.IO.Compression.dll -r:System.IO.Compression.FileSystem.dll \
+            -resource:/tmp/p.zip,payload.zip windows/Setup.cs

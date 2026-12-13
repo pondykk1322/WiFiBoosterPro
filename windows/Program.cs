@@ -1,0 +1,622 @@
+﻿using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.IO;
+using System.Reflection;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+[assembly: AssemblyTitle("WiFi Booster Pro")]
+[assembly: AssemblyProduct("WiFi Booster Pro")]
+[assembly: AssemblyVersion("4.0.0.0")]
+
+namespace WiFiBooster
+{
+    static class Program
+    {
+        [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
+
+        [STAThread]
+        static void Main(string[] args)
+        {
+            SetProcessDPIAware();
+            Application.EnableVisualStyles();
+            Application.SetCompatibleTextRenderingDefault(false);
+            if (!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
+            {
+                try
+                {
+                    ProcessStartInfo p = new ProcessStartInfo(Application.ExecutablePath);
+                    p.Arguments = string.Join(" ", args);
+                    p.Verb = "runas";
+                    p.UseShellExecute = true;
+                    Process.Start(p);
+                }
+                catch (Exception) { MessageBox.Show("โปรแกรมต้องใช้สิทธิ์ผู้ดูแลระบบ (Administrator) จึงจะปรับค่าเครือข่ายได้", "WiFi Booster Pro"); }
+                return;
+            }
+            Application.Run(new MainForm(Array.IndexOf(args, "--tray") >= 0));
+        }
+    }
+
+    // หน้าต่างแสดง UI (HTML/CSS/JS) และรันคำสั่ง PowerShell ให้
+    class MainForm : Form
+    {
+        WebView2 web = new WebView2();
+        bool busy, loaded;
+        readonly Dictionary<string, Process> bg = new Dictionary<string, Process>();
+        readonly object wdLock = new object();
+
+        NotifyIcon tray;
+        bool reallyQuit, trayStart, tipShown;
+        readonly object prefLock = new object();
+
+        // แบบพกพา: ถ้ามีไฟล์ portable.txt ข้างโปรแกรม จะเก็บข้อมูลไว้ในโฟลเดอร์ Data ข้างโปรแกรมแทน
+        static bool Portable() { return File.Exists(Path.Combine(HomeDir(), "portable.txt")); }
+
+        static string DataDir()
+        {
+            if (Portable()) return Path.Combine(HomeDir(), "Data");
+            return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WiFiBoosterPro");
+        }
+
+        // เก็บค่าตั้งค่าของโปรแกรม (ธีม ฯลฯ) เป็นไฟล์ข้อความ key=value เพราะหน้าเว็บที่ฝังไว้ใช้ localStorage ไม่ได้
+        Dictionary<string, string> ReadPrefs()
+        {
+            Dictionary<string, string> d = new Dictionary<string, string>();
+            try
+            {
+                string f = Path.Combine(DataDir(), "prefs.txt");
+                if (File.Exists(f))
+                    foreach (string line in File.ReadAllLines(f, Encoding.UTF8))
+                    {
+                        int i = line.IndexOf('=');
+                        if (i > 0 && Regex.IsMatch(line.Substring(0, i), "^[a-z0-9._]{1,30}$") && Regex.IsMatch(line.Substring(i + 1), "^[A-Za-z0-9._:,/ -]{0,60}$"))
+                            d[line.Substring(0, i)] = line.Substring(i + 1);
+                    }
+            }
+            catch (Exception) { }
+            return d;
+        }
+
+        void SetPref(string k, string v)
+        {
+            if (k == null || v == null || !Regex.IsMatch(k, "^[a-z0-9._]{1,30}$") || !Regex.IsMatch(v, "^[A-Za-z0-9._:,/ -]{0,60}$")) return;
+            lock (prefLock)
+            {
+                try
+                {
+                    Dictionary<string, string> d = ReadPrefs();
+                    d[k] = v;
+                    Directory.CreateDirectory(DataDir());
+                    List<string> lines = new List<string>();
+                    foreach (KeyValuePair<string, string> kv in d) lines.Add(kv.Key + "=" + kv.Value);
+                    File.WriteAllLines(Path.Combine(DataDir(), "prefs.txt"), lines.ToArray(), Encoding.UTF8);
+                }
+                catch (Exception) { }
+            }
+        }
+
+        bool BgAlive()
+        {
+            lock (wdLock)
+            {
+                foreach (KeyValuePair<string, Process> kv in bg)
+                    try { if (kv.Value != null && !kv.Value.HasExited) return true; } catch (Exception) { }
+            }
+            return false;
+        }
+
+        void ShowMain()
+        {
+            Show();
+            if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+            Activate();
+        }
+
+        void Quit()
+        {
+            reallyQuit = true;
+            Close();
+        }
+
+        static int RunHidden(string exe, string args)
+        {
+            try
+            {
+                ProcessStartInfo p = new ProcessStartInfo(exe, args);
+                p.CreateNoWindow = true;
+                p.UseShellExecute = false;
+                p.RedirectStandardOutput = true;
+                p.RedirectStandardError = true;
+                using (Process pr = Process.Start(p))
+                {
+                    pr.StandardOutput.ReadToEnd();
+                    pr.StandardError.ReadToEnd();
+                    pr.WaitForExit(20000);
+                    return pr.ExitCode;
+                }
+            }
+            catch (Exception) { return -1; }
+        }
+
+        // เปิดโปรแกรมอัตโนมัติตอนเข้า Windows ผ่าน Task Scheduler (ใช้สิทธิ์สูงสุดโดยไม่ต้องกดยืนยัน UAC ทุกครั้ง)
+        void Autostart(string mode)
+        {
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                const string tn = "WiFiBoosterPro";
+                if (mode == "on")
+                    RunHidden("schtasks", "/create /tn " + tn + " /tr \"\\\"" + Application.ExecutablePath + "\\\" --tray\" /sc onlogon /delay 0000:20 /rl highest /f");
+                else if (mode == "off")
+                    RunHidden("schtasks", "/delete /tn " + tn + " /f");
+                Post("autostart", RunHidden("schtasks", "/query /tn " + tn) == 0 ? "on" : "off", true);
+            });
+        }
+
+        public MainForm(bool startInTray)
+        {
+            trayStart = startInTray;
+            Text = "WiFi Booster Pro";
+            BackColor = Color.FromArgb(11, 18, 34);
+            float scale;
+            using (Graphics g = CreateGraphics()) scale = g.DpiX / 96f;
+            Rectangle area = Screen.PrimaryScreen.WorkingArea;
+            Size = new Size(Math.Min((int)(1200 * scale), area.Width), Math.Min((int)(820 * scale), area.Height));
+            MinimumSize = new Size(Math.Min((int)(820 * scale), area.Width), Math.Min((int)(600 * scale), area.Height));
+            StartPosition = FormStartPosition.CenterScreen;
+            try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
+            catch (Exception) { }
+            web.Dock = DockStyle.Fill;
+            web.DefaultBackgroundColor = BackColor;
+            Controls.Add(web);
+            Load += delegate { Start(); };
+            tray = new NotifyIcon();
+            tray.Icon = Icon ?? SystemIcons.Application;
+            tray.Text = "WiFi Booster Pro";
+            ContextMenuStrip menu = new ContextMenuStrip();
+            menu.Items.Add("เปิดหน้าต่าง", null, delegate { ShowMain(); });
+            menu.Items.Add("ออกจากโปรแกรม", null, delegate { Quit(); });
+            tray.ContextMenuStrip = menu;
+            tray.DoubleClick += delegate { ShowMain(); };
+            tray.Visible = true;
+            if (trayStart)
+            {
+                ShowInTaskbar = false;
+                Shown += delegate { Hide(); ShowInTaskbar = true; };
+            }
+            FormClosing += delegate(object o, FormClosingEventArgs e)
+            {
+                // ถ้ามีงานเบื้องหลัง (Watchdog / บันทึกคุณภาพ / โปรไฟล์ตามโปรแกรม) ทำงานอยู่ ให้ย่อเก็บไว้ที่ถาดระบบแทนการปิด
+                if (!reallyQuit && e.CloseReason == CloseReason.UserClosing && BgAlive())
+                {
+                    e.Cancel = true;
+                    Hide();
+                    if (!tipShown) { tipShown = true; tray.ShowBalloonTip(4000, "WiFi Booster Pro", "ยังทำงานอยู่เบื้องหลัง คลิกขวาที่ไอคอนเพื่อเปิดหรือออก", ToolTipIcon.Info); }
+                    return;
+                }
+                if (busy && MessageBox.Show("กำลังทำงานอยู่ ต้องการปิดโปรแกรมใช่หรือไม่?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) e.Cancel = true;
+                else { StopWatchdog(); tray.Visible = false; tray.Dispose(); }
+            };
+        }
+
+        static string Resource(string name)
+        {
+            using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
+            using (StreamReader r = new StreamReader(s, Encoding.UTF8)) return r.ReadToEnd();
+        }
+
+        string Page()
+        {
+            Dictionary<string, string> pd = ReadPrefs();
+            if (Portable()) pd["portable"] = "1";
+            string prefs = new JavaScriptSerializer().Serialize(pd).Replace("<", "\\u003c");
+            return Resource("index.html")
+                .Replace("<link rel=\"stylesheet\" href=\"ui.css\">", "<script>window.__prefs=" + prefs + ";</script><style>" + Resource("ui.css") + "</style>")
+                .Replace("<script src=\"ui.js\"></script>", "<script>" + Resource("ui.js") + "</script>")
+                .Replace("<script src=\"app.js\"></script>", "<script>" + Resource("app.js") + "</script>");
+        }
+
+        // สร้าง WebView2 ใหม่ทุกครั้งที่ลองซ้ำ เพราะตัวที่ล้มเหลวแล้วใช้ต่อไม่ได้
+        WebView2 NewWeb()
+        {
+            WebView2 w = new WebView2();
+            w.Dock = DockStyle.Fill;
+            w.DefaultBackgroundColor = BackColor;
+            return w;
+        }
+
+        async void Start()
+        {
+            string baseDir = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            string[] dirs = new string[] {
+                Path.Combine(baseDir, "WiFiBoosterPro"),
+                Path.Combine(baseDir, "WiFiBoosterPro", "wv2b"),
+                Path.Combine(Path.GetTempPath(), "WiFiBoosterPro-wv2")
+            };
+            Exception last = null;
+            for (int i = 0; i < dirs.Length + 1; i++)
+            {
+                try
+                {
+                    if (i > 0)
+                    {
+                        // ลองใหม่: สร้างตัวแสดงผลใหม่ แล้วเปลี่ยนโฟลเดอร์ข้อมูลของ WebView2
+                        await System.Threading.Tasks.Task.Delay(700);
+                        Controls.Remove(web);
+                        try { web.Dispose(); } catch (Exception) { }
+                        web = NewWeb();
+                        Controls.Add(web);
+                        web.BringToFront();
+                    }
+                    string data = dirs[Math.Min(i, dirs.Length - 1)];
+                    try { Directory.CreateDirectory(data); } catch (Exception) { }
+                    CoreWebView2Environment env = await CoreWebView2Environment.CreateAsync(null, data, null);
+                    await web.EnsureCoreWebView2Async(env);
+                    CoreWebView2Settings s = web.CoreWebView2.Settings;
+                    s.AreDefaultContextMenusEnabled = false;
+                    s.AreDevToolsEnabled = false;
+                    s.IsStatusBarEnabled = false;
+                    s.IsZoomControlEnabled = false;
+                    // แสดงเฉพาะหน้าที่ฝังมากับโปรแกรม ห้ามนำทางไปที่อื่น
+                    web.CoreWebView2.NavigationStarting += delegate(object o, CoreWebView2NavigationStartingEventArgs e)
+                    {
+                        if (loaded) e.Cancel = true;
+                        loaded = true;
+                    };
+                    web.CoreWebView2.NewWindowRequested += delegate(object o, CoreWebView2NewWindowRequestedEventArgs e) { e.Handled = true; };
+                    web.CoreWebView2.WebMessageReceived += OnMessage;
+                    web.CoreWebView2.NavigateToString(Page());
+                    return;
+                }
+                catch (Exception ex)
+                {
+                    last = ex;
+                    if (IsDisposed || Disposing) return;
+                }
+            }
+            string rep = StartupReport(last, dirs);
+            MessageBox.Show(this, "เปิดหน้าจอโปรแกรมไม่ได้\n\n" + (last == null ? "" : last.Message) +
+                "\n\nลองปิดโปรแกรมนี้ที่ค้างอยู่ใน Task Manager (WiFi Booster Pro และ msedgewebview2) แล้วเปิดใหม่\nหรือติดตั้ง Microsoft Edge WebView2 Runtime (ตัวติดตั้ง Setup.exe มีให้ในตัว)" +
+                (rep == null ? "" : "\n\nสร้างไฟล์รายงานไว้ให้แล้ว ส่งไฟล์นี้มาได้เลย:\n" + rep), Text);
+            Close();
+        }
+
+        void OnMessage(object sender, CoreWebView2WebMessageReceivedEventArgs e)
+        {
+            try
+            {
+                Dictionary<string, object> m = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(e.TryGetWebMessageAsString());
+                string cmd = (string)m["cmd"];
+                if (cmd == "savelog") SaveLog((string)m["text"]);
+                if (cmd == "report") { MakeReport(m.ContainsKey("text") ? (string)m["text"] : ""); return; }
+                if (cmd == "wd_start") { StartBg("wd", "wd_run", m.ContainsKey("a1") ? (string)m["a1"] : "10"); return; }
+                if (cmd == "vpn_save") { VpnSave(m); return; }
+                if (cmd == "vpn_start") { VpnStart(m); return; }
+                if (cmd == "vpn_install") { InstallOpenVpn(); return; }
+                if (cmd == "vpn_stop") { StopBg("vpn"); return; }
+                if (cmd == "wd_stop") { StopBg("wd"); return; }
+                if (cmd == "openurl") { OpenUrl(m.ContainsKey("url") ? (string)m["url"] : null); return; }
+                if (cmd == "pref") { SetPref(m.ContainsKey("key") ? (string)m["key"] : null, m.ContainsKey("val") ? (string)m["val"] : null); return; }
+                if (cmd == "autostart") { Autostart(m.ContainsKey("a1") ? (string)m["a1"] : "query"); return; }
+                if (cmd == "rules_start") { StartBg("rules", "rules_run", "5"); return; }
+                if (cmd == "rules_stop") { StopBg("rules"); return; }
+                if (cmd == "mon_start") { StartBg("mon", "mon_run", m.ContainsKey("a1") ? (string)m["a1"] : "30"); return; }
+                if (cmd == "mon_stop") { StopBg("mon"); return; }
+                if (cmd != "run") return;
+                if (busy) { Send("line", "⚠ กำลังทำงานอื่นอยู่ รอให้เสร็จก่อน"); Post("rejected", "", false); return; }
+                string action = (string)m["action"], a1 = (string)m["a1"], a2 = (string)m["a2"];
+                if (!Regex.IsMatch(action, "^[a-z0-9_]+$")) return;
+                busy = true;
+                Thread t = new Thread(delegate() { Execute(action, a1, a2); });
+                t.IsBackground = true;
+                t.Start();
+            }
+            catch (Exception ex) { Send("line", "✘ " + ex.Message); }
+        }
+
+        void OpenUrl(string url)
+        {
+            // เปิดได้เฉพาะลิงก์ github.com ที่หน้าตั้งค่าส่งมา
+            if (url == null || !Regex.IsMatch(url, "^https://github\\.com/[A-Za-z0-9_./-]{1,200}$")) return;
+            try { Process.Start(url); } catch (Exception) { }
+        }
+
+        void Send(string type, string text) { Post(type, text, true); }
+
+        void Post(string type, string text, bool ok)
+        {
+            Dictionary<string, object> m = new Dictionary<string, object>();
+            m["t"] = type;
+            m["s"] = text;
+            m["ok"] = ok;
+            try
+            {
+                BeginInvoke((MethodInvoker)delegate
+                {
+                    if (type == "done") busy = false;
+                    if (web.CoreWebView2 != null) web.CoreWebView2.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(m));
+                });
+            }
+            catch (InvalidOperationException) { }
+        }
+
+        void SaveLog(string text)
+        {
+            try
+            {
+                string dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "WiFiBooster");
+                Directory.CreateDirectory(dir);
+                string file = Path.Combine(dir, "log-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".txt");
+                File.WriteAllText(file, text, Encoding.UTF8);
+                Send("saved", "บันทึกแล้วที่ " + file);
+            }
+            catch (Exception ex) { Send("saved", "บันทึกไม่ได้: " + ex.Message); }
+        }
+
+        static string Redact(string t)
+        {
+            if (t == null) return "";
+            t = Regex.Replace(t, "(?i)\\b([0-9a-f]{2}[:-]){5}[0-9a-f]{2}\\b", "xx:xx:xx:xx:xx:xx");
+            try { string u = Environment.UserName; if (!string.IsNullOrEmpty(u) && u.Length > 1) t = Regex.Replace(t, "\\b" + Regex.Escape(u) + "\\b", "<user>", RegexOptions.IgnoreCase); } catch (Exception) { }
+            return t;
+        }
+
+        static string Wv2Version()
+        {
+            try { return CoreWebView2Environment.GetAvailableBrowserVersionString(); }
+            catch (Exception ex) { return "ไม่พบ (" + ex.Message + ")"; }
+        }
+
+        string ReportHeader()
+        {
+            StringBuilder b = new StringBuilder();
+            b.AppendLine("WiFi Booster Pro รายงานปัญหา");
+            b.AppendLine("เวลา: " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss zzz"));
+            b.AppendLine("เวอร์ชันโปรแกรม: " + System.Reflection.Assembly.GetExecutingAssembly().GetName().Version.ToString(3) + (Portable() ? " (พกพา)" : ""));
+            b.AppendLine("ตำแหน่งโปรแกรม: " + HomeDir());
+            b.AppendLine("Windows: " + Environment.OSVersion + " | 64-bit OS=" + Environment.Is64BitOperatingSystem + " | 64-bit process=" + Environment.Is64BitProcess);
+            b.AppendLine("WebView2 (ที่ .NET เห็น): " + Wv2Version());
+            try { b.AppendLine("Edge WebView2 ที่กำลังรัน: " + Process.GetProcessesByName("msedgewebview2").Length + " โปรเซส"); } catch (Exception) { }
+            try { foreach (KeyValuePair<string, string> kv in ReadPrefs()) b.AppendLine("ตั้งค่า " + kv.Key + " = " + kv.Value); } catch (Exception) { }
+            return b.ToString();
+        }
+
+        static string ReportDir()
+        {
+            string d = Path.Combine(DataDir(), "reports");
+            Directory.CreateDirectory(d);
+            return d;
+        }
+
+        void MakeReport(string log)
+        {
+            Thread t = new Thread(delegate()
+            {
+                try
+                {
+                    StringBuilder b = new StringBuilder(ReportHeader());
+                    try
+                    {
+                        using (Process p = new Process())
+                        {
+                            p.StartInfo = EngineInfo("report_info", "", "");
+                            p.Start();
+                            p.StandardInput.Write(Convert.ToBase64String(Encoding.UTF8.GetBytes(Resource("engine.ps1"))));
+                            p.StandardInput.Close();
+                            System.Threading.Tasks.Task<string> err = System.Threading.Tasks.Task.Factory.StartNew<string>(delegate { return p.StandardError.ReadToEnd(); });
+                            string o = p.StandardOutput.ReadToEnd();
+                            if (!p.WaitForExit(40000)) { try { p.Kill(); } catch (Exception) { } b.AppendLine("(เอนจินตอบช้าเกิน 40 วินาที)"); }
+                            b.AppendLine(o);
+                            string e = err.Result;
+                            if (!string.IsNullOrEmpty(e)) { b.AppendLine("=== ข้อผิดพลาดจากเอนจิน ==="); b.AppendLine(e); }
+                        }
+                    }
+                    catch (Exception ex) { b.AppendLine("เรียกเอนจินไม่ได้: " + ex.Message); }
+                    b.AppendLine();
+                    b.AppendLine("=== บันทึกในหน้าต่าง (log) ===");
+                    b.AppendLine(log ?? "");
+                    string file = Path.Combine(ReportDir(), "report-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".txt");
+                    File.WriteAllText(file, Redact(b.ToString()), new UTF8Encoding(true));
+                    try { Process.Start("explorer.exe", "/select,\"" + file + "\""); } catch (Exception) { }
+                    Send("saved", "สร้างรายงานแล้ว: " + file);
+                }
+                catch (Exception ex) { Send("saved", "สร้างรายงานไม่ได้: " + ex.Message); }
+            });
+            t.IsBackground = true; t.Start();
+        }
+
+        string StartupReport(Exception ex, string[] dirs)
+        {
+            try
+            {
+                StringBuilder b = new StringBuilder(ReportHeader());
+                b.AppendLine();
+                b.AppendLine("=== เปิดหน้าจอไม่สำเร็จ ===");
+                b.AppendLine(ex == null ? "(ไม่มีข้อมูล)" : ex.ToString());
+                b.AppendLine("โฟลเดอร์ข้อมูล WebView2 ที่ลอง: " + string.Join(" | ", dirs));
+                string file = Path.Combine(ReportDir(), "startup-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + ".txt");
+                File.WriteAllText(file, Redact(b.ToString()), new UTF8Encoding(true));
+                return file;
+            }
+            catch (Exception) { return null; }
+        }
+
+        static string HomeDir()
+        {
+            return AppDomain.CurrentDomain.BaseDirectory.TrimEnd(new char[] { '\\' });
+        }
+
+        ProcessStartInfo EngineInfo(string action, string a1, string a2)
+        {
+            {
+                ProcessStartInfo p = new ProcessStartInfo();
+                p.FileName = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
+                // ส่งสคริปต์ผ่าน stdin จะได้ไม่ต้องเขียนไฟล์ .ps1 ลงดิสก์
+                p.Arguments = "-NoProfile -NonInteractive -STA -ExecutionPolicy Bypass -Command \"& ([ScriptBlock]::Create([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Console]::In.ReadToEnd()))))\"";
+                p.UseShellExecute = false;
+                p.CreateNoWindow = true;
+                p.RedirectStandardInput = true;
+                p.RedirectStandardOutput = true;
+                p.RedirectStandardError = true;
+                p.StandardOutputEncoding = Encoding.UTF8;
+                p.EnvironmentVariables["WB_ACTION"] = action;
+                p.EnvironmentVariables["WB_A1"] = a1 ?? "";
+                p.EnvironmentVariables["WB_A2"] = a2 ?? "";
+                p.EnvironmentVariables["WB_HOME"] = HomeDir();
+                p.EnvironmentVariables["WB_DATA"] = DataDir();
+                p.EnvironmentVariables["WB_VER"] = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version.ToString(3);
+                return p;
+            }
+        }
+
+        void StartBg(string key, string action, string interval, string raw = null)
+        {
+            lock (wdLock)
+            {
+                Process old;
+                if (bg.TryGetValue(key, out old) && old != null && !old.HasExited) return;
+                if (raw != null) interval = raw;
+                else if (interval == null || !Regex.IsMatch(interval, "^[0-9]{1,3}$")) interval = "10";
+                Process proc = new Process();
+                proc.StartInfo = EngineInfo(action, interval, "");
+                proc.OutputDataReceived += delegate(object o, DataReceivedEventArgs e) { if (e.Data != null) Send("line", e.Data); };
+                proc.EnableRaisingEvents = true;
+                proc.Exited += delegate { Post(key + "_end", "", true); };
+                try
+                {
+                    proc.Start();
+                    proc.BeginOutputReadLine();
+                    proc.BeginErrorReadLine();
+                    proc.StandardInput.Write(Convert.ToBase64String(Encoding.UTF8.GetBytes(Resource("engine.ps1"))));
+                    proc.StandardInput.Close();
+                    bg[key] = proc;
+                }
+                catch (Exception ex) { Send("line", "✘ เริ่มงานเบื้องหลังไม่ได้: " + ex.Message); }
+            }
+        }
+
+        void StopBg(string key)
+        {
+            lock (wdLock)
+            {
+                Process p;
+                try { if (bg.TryGetValue(key, out p) && p != null && !p.HasExited) p.Kill(); } catch (Exception) { }
+                bg.Remove(key);
+                if (key == "vpn") KillVpn();
+            }
+        }
+
+        static readonly Regex VpnName = new Regex("^[A-Za-z0-9._ -]{1,40}$");
+
+        string VpnDir() { string d = Path.Combine(DataDir(), "vpn"); Directory.CreateDirectory(d); return d; }
+
+        // บันทึกไฟล์ .ovpn ที่ผู้ใช้นำเข้า (ตรวจชื่อและขนาดก่อน)
+        void VpnSave(Dictionary<string, object> m)
+        {
+            string name = m.ContainsKey("name") ? (string)m["name"] : null, text = m.ContainsKey("text") ? (string)m["text"] : null;
+            if (name == null || text == null || !VpnName.IsMatch(name)) { Send("line", "✘ ชื่อโปรไฟล์ไม่ถูกต้อง (ใช้ตัวอักษร ตัวเลข ช่องว่าง . _ - ไม่เกิน 40 ตัว)"); return; }
+            if (text.Length > 262144 || text.IndexOf("remote") < 0) { Send("line", "✘ ไฟล์ไม่ใช่ .ovpn ที่ใช้ได้ (ไม่มีคำสั่ง remote หรือใหญ่เกินไป)"); return; }
+            File.WriteAllText(Path.Combine(VpnDir(), name + ".ovpn"), text, new UTF8Encoding(false));
+            Send("line", "✔ นำเข้าโปรไฟล์ " + name + " แล้ว");
+        }
+
+        void VpnStart(Dictionary<string, object> m)
+        {
+            string name = m.ContainsKey("name") ? (string)m["name"] : null;
+            if (name == null || !VpnName.IsMatch(name)) return;
+            string run = Path.Combine(VpnDir(), "run"); Directory.CreateDirectory(run);
+            string auth = Path.Combine(run, "auth.txt");
+            try { File.Delete(auth); } catch (Exception) { }
+            string u = m.ContainsKey("user") ? (string)m["user"] : "", p = m.ContainsKey("pass") ? (string)m["pass"] : "";
+            if (!string.IsNullOrEmpty(u))
+            {
+                if (u.Length > 128 || p.Length > 256 || u.IndexOfAny(new char[] { '\r', '\n' }) >= 0 || p.IndexOfAny(new char[] { '\r', '\n' }) >= 0) { Send("line", "✘ ชื่อผู้ใช้หรือรหัสผ่านมีอักขระที่ใช้ไม่ได้"); return; }
+                File.WriteAllText(auth, u + "\r\n" + p + "\r\n", new UTF8Encoding(false));
+            }
+            StartBg("vpn", "vpn_run", null, name);
+        }
+
+        // ติดตั้ง OpenVPN จากไฟล์ที่แพ็กมากับโปรแกรม (ชื่อไฟล์ตายตัว ไม่รับพาธจากหน้าเว็บ)
+        void InstallOpenVpn()
+        {
+            string msi = Path.Combine(HomeDir(), "OpenVPN-amd64.msi");
+            string arch = (Environment.GetEnvironmentVariable("PROCESSOR_ARCHITEW6432") ?? Environment.GetEnvironmentVariable("PROCESSOR_ARCHITECTURE") ?? "").ToUpperInvariant();
+            if (!File.Exists(msi)) { Send("line", "✘ ไม่พบไฟล์ติดตั้ง OpenVPN ที่มากับโปรแกรม โหลดเองจาก openvpn.net/community-downloads"); return; }
+            if (arch != "AMD64") { Send("line", "✘ ตัวติดตั้งที่แพ็กมาเป็นรุ่น x64 เครื่องนี้เป็น " + arch + " โหลดรุ่นที่ตรงกับเครื่องจาก openvpn.net/community-downloads"); return; }
+            Send("line", "… กำลังติดตั้ง OpenVPN (อาจมีหน้าต่างขออนุญาตของ Windows)");
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                int code = -1;
+                try
+                {
+                    ProcessStartInfo p = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "msiexec.exe"), "/i \"" + msi + "\" /passive /norestart");
+                    p.UseShellExecute = true; p.Verb = "runas";
+                    using (Process pr = Process.Start(p)) { pr.WaitForExit(); code = pr.ExitCode; }
+                }
+                catch (Exception ex) { Send("line", "✘ ติดตั้ง OpenVPN ไม่ได้: " + ex.Message); }
+                Send("line", code == 0 || code == 3010 ? "✔ ติดตั้ง OpenVPN เสร็จแล้ว" : "✘ ติดตั้ง OpenVPN ไม่สำเร็จ (รหัส " + code + ")");
+                Post("vpn_installed", code == 0 || code == 3010 ? "ok" : "fail", true);
+            });
+        }
+
+        void KillVpn()
+        {
+            try
+            {
+                string run = Path.Combine(DataDir(), "vpn", "run");
+                string pf = Path.Combine(run, "openvpn.pid");
+                if (File.Exists(pf))
+                {
+                    int pid;
+                    if (int.TryParse(File.ReadAllText(pf).Trim(), out pid))
+                    {
+                        try { Process x = Process.GetProcessById(pid); if (x.ProcessName.ToLowerInvariant() == "openvpn") { x.Kill(); x.WaitForExit(3000); } } catch (Exception) { }
+                    }
+                    File.Delete(pf);
+                }
+                foreach (string f in new string[] { "auth.txt", "active.ovpn" }) { try { File.Delete(Path.Combine(run, f)); } catch (Exception) { } }
+            }
+            catch (Exception) { }
+        }
+
+        void StopWatchdog()
+        {
+            StopBg("wd");
+            StopBg("mon");
+            StopBg("vpn");
+        }
+
+        void Execute(string action, string a1, string a2)
+        {
+            bool ok = false;
+            try
+            {
+                ProcessStartInfo p = EngineInfo(action, a1, a2);
+                using (Process proc = new Process())
+                {
+                    proc.StartInfo = p;
+                    proc.OutputDataReceived += delegate(object o, DataReceivedEventArgs e) { if (e.Data != null) Send("line", e.Data); };
+                    proc.ErrorDataReceived += delegate(object o, DataReceivedEventArgs e) { if (e.Data != null && !e.Data.StartsWith("#< CLIXML") && !e.Data.StartsWith("<Objs")) Send("line", e.Data); };
+                    proc.Start();
+                    proc.BeginOutputReadLine();
+                    proc.BeginErrorReadLine();
+                    proc.StandardInput.Write(Convert.ToBase64String(Encoding.UTF8.GetBytes(Resource("engine.ps1"))));
+                    proc.StandardInput.Close();
+                    proc.WaitForExit();
+                    ok = proc.ExitCode == 0;
+                }
+            }
+            catch (Exception ex) { Send("line", "✘ เรียก PowerShell ไม่ได้: " + ex.Message); }
+            Post("done", action, ok);
+        }
+    }
+}
