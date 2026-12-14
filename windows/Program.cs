@@ -16,7 +16,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: AssemblyTitle("WiFi Booster Pro")]
 [assembly: AssemblyProduct("WiFi Booster Pro")]
-[assembly: AssemblyVersion("4.3.1.0")]
+[assembly: AssemblyVersion("4.3.2.0")]
 
 namespace WiFiBooster
 {
@@ -149,6 +149,29 @@ namespace WiFiBooster
         }
 
         // เปิดโปรแกรมอัตโนมัติตอนเข้า Windows ผ่าน Task Scheduler (ใช้สิทธิ์สูงสุดโดยไม่ต้องกดยืนยัน UAC ทุกครั้ง)
+        // ถ้างานเปิดอัตโนมัติชี้ไปที่ .exe ตัวอื่น (เช่นรุ่นเก่า) ให้แก้ให้ชี้มาที่ตัวที่กำลังรันอยู่
+        void FixAutostartPath()
+        {
+            ThreadPool.QueueUserWorkItem(delegate
+            {
+                try
+                {
+                    const string tn = "WiFiBoosterPro";
+                    ProcessStartInfo p = new ProcessStartInfo("schtasks", "/query /tn " + tn + " /xml");
+                    p.CreateNoWindow = true; p.UseShellExecute = false; p.RedirectStandardOutput = true; p.RedirectStandardError = true;
+                    p.StandardOutputEncoding = Encoding.Unicode;
+                    string xml;
+                    using (Process pr = Process.Start(p)) { xml = pr.StandardOutput.ReadToEnd(); pr.StandardError.ReadToEnd(); pr.WaitForExit(15000); if (pr.ExitCode != 0) return; }
+                    Match m = Regex.Match(xml, "<Command>([^<]*)</Command>");
+                    if (!m.Success) return;
+                    string cur = System.Net.WebUtility.HtmlDecode(m.Groups[1].Value).Trim().Trim('"');
+                    if (string.Equals(cur, Application.ExecutablePath, StringComparison.OrdinalIgnoreCase)) return;
+                    RunHidden("schtasks", "/create /tn " + tn + " /tr \"\\\"" + Application.ExecutablePath + "\\\" --tray\" /sc onlogon /delay 0000:20 /rl highest /f");
+                }
+                catch (Exception) { }
+            });
+        }
+
         void Autostart(string mode)
         {
             ThreadPool.QueueUserWorkItem(delegate
@@ -190,8 +213,10 @@ namespace WiFiBooster
             tray.Visible = true;
             if (trayStart)
             {
+                // ห้ามซ่อนหน้าต่างระหว่างที่ WebView2 กำลังเริ่มทำงาน จะเกิด E_ABORT: โปร่งใสไว้ก่อน แล้วค่อยซ่อนเมื่อพร้อม
                 ShowInTaskbar = false;
-                Shown += delegate { Hide(); ShowInTaskbar = true; };
+                Opacity = 0;
+                hidePending = true;
             }
             FormClosing += delegate(object o, FormClosingEventArgs e)
             {
@@ -232,6 +257,16 @@ namespace WiFiBooster
             w.Dock = DockStyle.Fill;
             w.DefaultBackgroundColor = BackColor;
             return w;
+        }
+
+        bool hidePending;
+
+        void FinishTrayStart()
+        {
+            if (!hidePending) return;
+            hidePending = false;
+            try { Hide(); } catch (Exception) { }
+            Opacity = 1; ShowInTaskbar = true;
         }
 
         async void Start()
@@ -276,6 +311,8 @@ namespace WiFiBooster
                     web.CoreWebView2.NewWindowRequested += delegate(object o, CoreWebView2NewWindowRequestedEventArgs e) { e.Handled = true; };
                     web.CoreWebView2.WebMessageReceived += OnMessage;
                     web.CoreWebView2.NavigateToString(Page());
+                    FixAutostartPath();
+                    FinishTrayStart();
                     return;
                 }
                 catch (Exception ex)
@@ -284,6 +321,7 @@ namespace WiFiBooster
                     if (IsDisposed || Disposing) return;
                 }
             }
+            hidePending = false; Opacity = 1; ShowInTaskbar = true;
             string rep = StartupReport(last, dirs);
             MessageBox.Show(this, "เปิดหน้าจอโปรแกรมไม่ได้\n\n" + (last == null ? "" : last.Message) +
                 "\n\nลองปิดโปรแกรมนี้ที่ค้างอยู่ใน Task Manager (WiFi Booster Pro และ msedgewebview2) แล้วเปิดใหม่\nหรือติดตั้ง Microsoft Edge WebView2 Runtime (ตัวติดตั้ง Setup.exe มีให้ในตัว)" +
