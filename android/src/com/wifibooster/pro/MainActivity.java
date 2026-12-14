@@ -61,6 +61,8 @@ import java.util.Set;
 /** หน้าจอเป็น HTML/CSS/JS (โฟลเดอร์ web และ common) ส่วนคลาสนี้ทำงานกับระบบ Android ให้ */
 public class MainActivity extends Activity {
     private final Handler ui = new Handler();
+    private static MainActivity cur;
+    static void notifyUpd(String m) { MainActivity a = cur; if (a != null) a.send("updfail", "ติดตั้งไม่สำเร็จ: " + (m == null ? "ไม่ทราบสาเหตุ" : m)); }
     private WebView web;
     private boolean testing, finding;
     private volatile boolean resumed;
@@ -99,12 +101,12 @@ public class MainActivity extends Activity {
         });
     }
 
-    @Override protected void onResume() { super.onResume(); resumed = true; send("resume", true); }
+    @Override protected void onResume() { cur = this; super.onResume(); resumed = true; send("resume", true); }
     @Override protected void onPause() { resumed = false; live++; super.onPause(); }
-    @Override protected void onDestroy() { live++; web.destroy(); web = null; super.onDestroy(); }
+    @Override protected void onDestroy() { if (cur == this) cur = null; live++; web.destroy(); web = null; super.onDestroy(); }
     @Override public void onRequestPermissionsResult(int code, String[] p, int[] r) { send("resume", true); }
 
-    private void send(final String type, final Object data) {
+    void send(final String type, final Object data) {
         ui.post(new Runnable() {
             public void run() {
                 if (web == null) return;
@@ -140,6 +142,8 @@ public class MainActivity extends Activity {
     /** รับคำสั่งจากหน้าจอ รับเฉพาะคำสั่งที่กำหนดไว้ */
     private void handle(String cmd, Object arg) throws Exception {
         if (cmd.equals("state")) sendState();
+        else if (cmd.equals("updCheck")) Upd.check(this);
+        else if (cmd.equals("updInstall")) Upd.install(this);
         else if (cmd.equals("dns")) useDns(((Number) arg).intValue());
         else if (cmd.equals("dnsOff")) dnsOff();
         else if (cmd.equals("fastest")) fastest();

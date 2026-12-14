@@ -5,6 +5,6 @@ set "CSC=%WINDIR%\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 if not exist dist\windows\WiFiBoosterPro.exe (echo run build-exe.bat first & exit /b 1)
 if exist dist\payload.zip del dist\payload.zip
 powershell -NoProfile -Command "Compress-Archive -Path 'dist\windows\*' -DestinationPath 'dist\payload.zip' -Force"
-"%CSC%" /nologo /codepage:65001 /target:winexe /platform:x64 /out:dist\WiFiBoosterPro-Setup.exe /win32icon:windows\app.ico /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /resource:dist\payload.zip,payload.zip windows\Setup.cs
+"%CSC%" /nologo /codepage:65001 /target:winexe /platform:x64 /out:dist\WiFiBoosterPro-Setup.exe /win32icon:windows\app.ico /r:System.Windows.Forms.dll /r:System.Drawing.dll /r:System.IO.Compression.dll /r:System.IO.Compression.FileSystem.dll /resource:dist\payload.zip,payload.zip /resource:windows\license-th.txt,license.txt windows\Setup.cs
 echo Built: dist\WiFiBoosterPro-Setup.exe
 echo Portable: สร้างไฟล์ portable.txt ไว้ข้าง WiFiBoosterPro.exe แล้วโปรแกรมจะเก็บข้อมูลในโฟลเดอร์ Data

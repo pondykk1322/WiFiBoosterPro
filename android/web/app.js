@@ -149,7 +149,9 @@ const VIEWS={
         : [h('div.result',null,'ทำครั้งเดียว ไม่ต้อง root\n1. เปิดตัวเลือกนักพัฒนา (แตะ หมายเลขบิลด์ 7 ครั้ง)\n2. เปิดการแก้ไขข้อบกพร่อง USB แล้วต่อสายเข้าคอม\n3. ดับเบิลคลิก GRANT-PERMISSION.bat ในคอม'),
            row('gear','เปิดตัวเลือกนักพัฒนา','ถ้ายังไม่เปิด จะเข้าหน้านี้ไม่ได้',()=>call('open','developer')),
            row('copy','คัดลอกคำสั่ง','สำหรับพิมพ์เองในคอม',()=>call('copy',CMD))];
-    return [head('ตั้งค่าระบบ'),capsView(),themeView(),
+    const U=state.upd;
+    const updRow=row('refresh',U&&U.newer?'มีเวอร์ชันใหม่ '+U.name:'อัปเดตแอป',U?'ล่าสุดบนเซิร์ฟเวอร์ '+U.name+' · ของคุณ '+U.cur+(U.newer?' · แตะเพื่ออัปเดต':' · ล่าสุดแล้ว'):'แตะเพื่อตรวจอัปเดต',()=>{ if(U&&U.newer) askUpdate(); else { toast('กำลังตรวจ…'); state.updAsked=true; call('updCheck'); } });
+    return [head('ตั้งค่าระบบ'),capsView(),themeView(),h('h2',null,'อัปเดต'),h('div.list',null,updRow),
       h('h2',null,'วิธีให้สิทธิ์ตามยี่ห้อ'),brandView(),
       h('h2',null,'โหมดตั้งค่าตรง'),h('div.list',null,direct),
       h('h2',null,'ปุ่มลัดและการเปิดอัตโนมัติ'),
@@ -240,9 +242,23 @@ const WB={back(){
   else if(m.t==='line'){ state.result+=(state.result?'\n':'')+d; if(here('check')&&state.seg==='test') render(); }
   else if(m.t==='testDone'){ state.testing=false; if(here('check')&&state.seg==='test') render(); }
   else if(m.t==='found'){ state.finding=false; if(here('boost')) render(); }
+  else if(m.t==='upd'){ state.upd=d; if(here('settings')) render(); if(d.newer&&!state.updAsked&&!state.updBusy){ state.updAsked=true; askUpdate(); } }
+  else if(m.t==='updp'){ state.updp=d; paintUpd(); }
+  else if(m.t==='updfail'){ state.updBusy=false; state.updp=null; paintUpd(); toast(d); }
   else if(m.t==='toast') toast(d);
   else if(m.t==='resume'){ if(state.live){state.live=false;render();} load(); }
 }};
 window.WB=WB;
+function paintUpd(){
+  let o=document.getElementById('updov');
+  if(!state.updBusy||state.updp==null){ if(o) o.remove(); return; }
+  if(!o){ o=h('div.shade',{id:'updov'},h('div.modal',null,h('h1',null,'กำลังอัปเดต'),h('p',{id:'updtx'},''),h('div',{style:'height:8px;background:var(--meterbg);border-radius:6px;overflow:hidden'},h('div',{id:'updbar',style:'height:100%;width:0;background:var(--grad);transition:width .3s'})))); document.body.append(o); }
+  document.getElementById('updbar').style.width=state.updp+'%';
+  document.getElementById('updtx').textContent=state.updp<100?'ดาวน์โหลด '+state.updp+'% ห้ามปิดแอป':'ตรวจไฟล์แล้ว กำลังส่งให้ระบบติดตั้ง ถ้าระบบถามให้กด "อัปเดต" แล้วเปิดแอปใหม่อีกครั้ง';
+}
+function askUpdate(){
+  const U=state.upd; if(!U||!U.newer||state.updBusy) return;
+  confirmBox('มีเวอร์ชันใหม่ '+U.name,'เวอร์ชันของคุณคือ '+U.cur+' กดอัปเดตแล้วแอปจะดาวน์โหลด ตรวจความถูกต้อง และติดตั้งทับตัวเก่าให้ ข้อมูลและการตั้งค่าไม่หาย (ระบบ Android อาจถามยืนยันอีกครั้ง)','อัปเดตเลย').then(ok=>{ if(!ok) return; state.updBusy=true; state.updp=0; paintUpd(); call('updInstall'); });
+}
 try{const th=native&&native.theme&&native.theme(); if(th) setTheme(th);}catch(e){}
-renderNav(); render(true); load();
+renderNav(); render(true); load(); setTimeout(()=>call('updCheck'),2500);

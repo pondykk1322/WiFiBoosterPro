@@ -16,7 +16,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: AssemblyTitle("WiFi Booster Pro")]
 [assembly: AssemblyProduct("WiFi Booster Pro")]
-[assembly: AssemblyVersion("4.0.0.0")]
+[assembly: AssemblyVersion("4.3.0.0")]
 
 namespace WiFiBooster
 {
@@ -204,7 +204,7 @@ namespace WiFiBooster
                     return;
                 }
                 if (busy && MessageBox.Show("กำลังทำงานอยู่ ต้องการปิดโปรแกรมใช่หรือไม่?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) e.Cancel = true;
-                else { StopWatchdog(); tray.Visible = false; tray.Dispose(); }
+                else { StopWatchdog(); RestoreKillSwitch(); tray.Visible = false; tray.Dispose(); }
             };
         }
 
@@ -297,6 +297,7 @@ namespace WiFiBooster
                 Dictionary<string, object> m = new JavaScriptSerializer().Deserialize<Dictionary<string, object>>(e.TryGetWebMessageAsString());
                 string cmd = (string)m["cmd"];
                 if (cmd == "savelog") SaveLog((string)m["text"]);
+                if (cmd == "upd_apply") { ApplyUpdate(); return; }
                 if (cmd == "report") { MakeReport(m.ContainsKey("text") ? (string)m["text"] : ""); return; }
                 if (cmd == "wd_start") { StartBg("wd", "wd_run", m.ContainsKey("a1") ? (string)m["a1"] : "10"); return; }
                 if (cmd == "vpn_save") { VpnSave(m); return; }
@@ -304,7 +305,6 @@ namespace WiFiBooster
                 if (cmd == "vpn_install") { InstallOpenVpn(); return; }
                 if (cmd == "vpn_stop") { StopBg("vpn"); return; }
                 if (cmd == "wd_stop") { StopBg("wd"); return; }
-                if (cmd == "openurl") { OpenUrl(m.ContainsKey("url") ? (string)m["url"] : null); return; }
                 if (cmd == "pref") { SetPref(m.ContainsKey("key") ? (string)m["key"] : null, m.ContainsKey("val") ? (string)m["val"] : null); return; }
                 if (cmd == "autostart") { Autostart(m.ContainsKey("a1") ? (string)m["a1"] : "query"); return; }
                 if (cmd == "rules_start") { StartBg("rules", "rules_run", "5"); return; }
@@ -321,13 +321,6 @@ namespace WiFiBooster
                 t.Start();
             }
             catch (Exception ex) { Send("line", "✘ " + ex.Message); }
-        }
-
-        void OpenUrl(string url)
-        {
-            // เปิดได้เฉพาะลิงก์ github.com ที่หน้าตั้งค่าส่งมา
-            if (url == null || !Regex.IsMatch(url, "^https://github\\.com/[A-Za-z0-9_./-]{1,200}$")) return;
-            try { Process.Start(url); } catch (Exception) { }
         }
 
         void Send(string type, string text) { Post(type, text, true); }
@@ -542,6 +535,14 @@ namespace WiFiBooster
                 if (u.Length > 128 || p.Length > 256 || u.IndexOfAny(new char[] { '\r', '\n' }) >= 0 || p.IndexOfAny(new char[] { '\r', '\n' }) >= 0) { Send("line", "✘ ชื่อผู้ใช้หรือรหัสผ่านมีอักขระที่ใช้ไม่ได้"); return; }
                 File.WriteAllText(auth, u + "\r\n" + p + "\r\n", new UTF8Encoding(false));
             }
+            // ตัวเลือกความปลอดภัย (Kill switch / กัน DNS รั่ว / อนุญาตเครือข่ายในบ้าน) ส่งเป็นไฟล์ 0/1 เท่านั้น
+            StringBuilder opt = new StringBuilder();
+            foreach (string k in new string[] { "ks", "nodns", "lan" })
+            {
+                string v = m.ContainsKey(k) ? Convert.ToString(m[k]) : "0";
+                opt.Append(k).Append('=').Append(v == "1" ? "1" : "0").Append("\r\n");
+            }
+            File.WriteAllText(Path.Combine(run, "opts.txt"), opt.ToString(), Encoding.ASCII);
             StartBg("vpn", "vpn_run", null, name);
         }
 
@@ -584,6 +585,48 @@ namespace WiFiBooster
                     File.Delete(pf);
                 }
                 foreach (string f in new string[] { "auth.txt", "active.ovpn" }) { try { File.Delete(Path.Combine(run, f)); } catch (Exception) { } }
+            }
+            catch (Exception) { }
+        }
+
+        // เปิดตัวติดตั้งที่ดาวน์โหลดและตรวจ SHA256 ไว้แล้ว (path ตายตัว ไม่รับ path จากหน้าเว็บ) แล้วปิดโปรแกรมให้ตัวติดตั้งทับ
+        void ApplyUpdate()
+        {
+            try
+            {
+                if (Portable()) { Send("saved", "แบบพกพาไม่รองรับอัปเดตในตัว โหลดฉบับใหม่จากหน้า GitHub"); return; }
+                string dir = Path.Combine(Path.GetTempPath(), "WiFiBoosterPro-update");
+                string setup = Path.Combine(dir, "WiFiBoosterPro-Setup.exe"), ver = Path.Combine(dir, "verified.txt");
+                if (!File.Exists(setup) || !File.Exists(ver)) { Send("saved", "ยังไม่ได้ดาวน์โหลดอัปเดต"); return; }
+                string want = File.ReadAllText(ver).Trim().ToLowerInvariant();
+                string got;
+                using (System.Security.Cryptography.SHA256 h = System.Security.Cryptography.SHA256.Create())
+                using (FileStream fs = File.OpenRead(setup)) got = BitConverter.ToString(h.ComputeHash(fs)).Replace("-", "").ToLowerInvariant();
+                if (got != want) { Send("saved", "ไฟล์อัปเดตไม่ตรงกับค่า SHA256 ที่ตรวจไว้ จึงไม่ติดตั้ง"); return; }
+                ProcessStartInfo psi = new ProcessStartInfo(setup, "/update");
+                psi.UseShellExecute = true;
+                Process.Start(psi);
+                BeginInvoke((MethodInvoker)delegate { Quit(); });
+            }
+            catch (Exception ex) { Send("saved", "เปิดตัวติดตั้งไม่ได้: " + ex.Message); }
+        }
+
+        // ปิดโปรแกรมตอน Kill switch ยังทำงาน ต้องคืนค่าไฟร์วอลล์ก่อน ไม่งั้นเครื่องจะออกเน็ตไม่ได้
+        void RestoreKillSwitch()
+        {
+            try
+            {
+                if (!File.Exists(Path.Combine(DataDir(), "vpn", "ks.json"))) return;
+                using (Process p = new Process())
+                {
+                    p.StartInfo = EngineInfo("ks_off", "", "");
+                    p.Start();
+                    p.BeginErrorReadLine();
+                    p.BeginOutputReadLine();
+                    p.StandardInput.Write(Convert.ToBase64String(Encoding.UTF8.GetBytes(Resource("engine.ps1"))));
+                    p.StandardInput.Close();
+                    if (!p.WaitForExit(25000)) { try { p.Kill(); } catch (Exception) { } }
+                }
             }
             catch (Exception) { }
         }

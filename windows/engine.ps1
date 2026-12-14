@@ -112,7 +112,8 @@ function Send-Link {
         else { Emit 'LADP' @($k, '', '', 'none', '', '') }
     }
 }
-function Check-Update($repo) {
+function Check-Update($ignored) {
+    $repo = 'pondykk1322/WiFiBoosterPro'
     if ($repo -notmatch '^[A-Za-z0-9_.-]{1,39}/[A-Za-z0-9_.-]{1,100}$') { Emit 'UPD' @("$env:WB_VER", '', '', 0, 'ชื่อ repo ต้องเป็นรูปแบบ owner/repo'); return }
     try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
     $hdr = @{ 'User-Agent' = 'WiFiBoosterPro'; 'Accept' = 'application/vnd.github+json' }
@@ -144,6 +145,278 @@ function Check-Update($repo) {
     $newer = 0
     try { $newer = [int]([version]($tag -replace '[^\d.].*$', '') -gt [version]("$env:WB_VER")) } catch { Emit 'UPD' @("$env:WB_VER", $tag, $url, 0, "อ่านเลขเวอร์ชัน '$tag' ไม่ได้ (ควรเป็นรูปแบบ 3.6.0)"); return }
     Emit 'UPD' @("$env:WB_VER", $tag, $url, $newer, '')
+}
+# ---------- วัดความเร็วเน็ต (Cloudflare) ----------
+$global:WbSpeedSrc = @'
+using System;
+using System.IO;
+using System.Net;
+using System.Threading;
+public static class WbSpeed
+{
+    public static long Bytes;
+    public static volatile bool Stop;
+    public static string Err = "";
+    static Thread[] ts;
+    public static void Start(string mode, string url, int streams)
+    {
+        Bytes = 0; Stop = false; Err = "";
+        ServicePointManager.DefaultConnectionLimit = 64;
+        ts = new Thread[streams];
+        for (int i = 0; i < streams; i++)
+        {
+            ts[i] = new Thread(delegate() { if (mode == "down") Down(url); else Up(url); });
+            ts[i].IsBackground = true; ts[i].Start();
+        }
+    }
+    public static void StopAll()
+    {
+        Stop = true;
+        if (ts != null) { foreach (Thread t in ts) { try { t.Join(1500); } catch (Exception) { } } }
+    }
+    static void Down(string url)
+    {
+        byte[] b = new byte[65536];
+        while (!Stop)
+        {
+            try
+            {
+                HttpWebRequest rq = (HttpWebRequest)WebRequest.Create(url);
+                rq.UserAgent = "WiFiBoosterPro"; rq.Timeout = 15000; rq.ReadWriteTimeout = 15000;
+                using (WebResponse rs = rq.GetResponse())
+                using (Stream st = rs.GetResponseStream())
+                {
+                    int n;
+                    while (!Stop && (n = st.Read(b, 0, b.Length)) > 0) Interlocked.Add(ref Bytes, n);
+                    if (Stop) rq.Abort();
+                }
+            }
+            catch (Exception e) { if (!Stop) { Err = e.Message; Thread.Sleep(300); } }
+        }
+    }
+    static void Up(string url)
+    {
+        byte[] b = new byte[65536];
+        new Random().NextBytes(b);
+        const int total = 20 * 1024 * 1024;
+        while (!Stop)
+        {
+            HttpWebRequest rq = null;
+            try
+            {
+                rq = (HttpWebRequest)WebRequest.Create(url);
+                rq.UserAgent = "WiFiBoosterPro"; rq.Method = "POST"; rq.ContentType = "application/octet-stream";
+                rq.ContentLength = total; rq.AllowWriteStreamBuffering = false; rq.Timeout = 15000; rq.ReadWriteTimeout = 15000;
+                using (Stream os = rq.GetRequestStream())
+                {
+                    int sent = 0;
+                    while (!Stop && sent < total) { os.Write(b, 0, b.Length); sent += b.Length; Interlocked.Add(ref Bytes, b.Length); }
+                }
+                if (Stop) { rq.Abort(); break; }
+                using (WebResponse rs = rq.GetResponse()) { }
+            }
+            catch (Exception e) { if (!Stop) { Err = e.Message; Thread.Sleep(300); } if (rq != null) { try { rq.Abort(); } catch (Exception) { } } }
+        }
+    }
+}
+'@
+function Speed-Hist-File { Join-Path $global:DataRoot 'speed.csv' }
+function Speed-Hist {
+    $f = Speed-Hist-File
+    if (-not (Test-Path -LiteralPath $f)) { return }
+    foreach ($l in @(Get-Content -LiteralPath $f -Encoding UTF8 | Select-Object -Last 10)) { $p = $l -split ','; if ($p.Count -ge 5) { Emit 'SPDH' @($p[0], $p[1], $p[2], $p[3], $p[4]) } }
+}
+function Speed-Ping([string]$target) {
+    try { $r = (New-Object Net.NetworkInformation.Ping).Send($target, 900); if ($r.Status -eq 'Success') { return [int]$r.RoundtripTime } } catch {}
+    return -1
+}
+function Speed-Test([string]$mode, [string]$base) {
+    if (-not $base) { $base = 'https://speed.cloudflare.com' }
+    $secs = if ($mode -eq 'saver') { 4 } else { 8 }
+    $warm = if ($mode -eq 'saver') { 1.0 } else { 1.5 }
+    try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
+    if (-not ('WbSpeed' -as [type])) { Add-Type -TypeDefinition $global:WbSpeedSrc -IgnoreWarnings -ErrorAction Stop }
+    $hostName = ([uri]$base).Host; $port = ([uri]$base).Port
+    Emit 'SPD' @('phase', 'ping', 0, 3)
+    # ปิงตอนเน็ตว่าง
+    $idle = @()
+    foreach ($i in 1..8) { $m = Speed-Ping '1.1.1.1'; if ($m -ge 0) { $idle += $m }; Start-Sleep -Milliseconds 120 }
+    $how = 'icmp'
+    if ($idle.Count -lt 3) {
+        $idle = @(); $how = 'tcp'
+        foreach ($i in 1..5) {
+            try { $c = New-Object Net.Sockets.TcpClient; $sw = [Diagnostics.Stopwatch]::StartNew(); $ar = $c.BeginConnect($hostName, $port, $null, $null); if ($ar.AsyncWaitHandle.WaitOne(1500)) { $c.EndConnect($ar); $idle += [int]$sw.ElapsedMilliseconds }; $c.Close() } catch {}
+        }
+    }
+    if ($idle.Count -eq 0) { Emit 'SPD' @('error', 'ต่อเซิร์ฟเวอร์ทดสอบไม่ได้ ตรวจว่าเน็ตใช้ได้ (หรือเครือข่ายบล็อก speed.cloudflare.com)'); return }
+    $pingAvg = [int][Math]::Round(($idle | Measure-Object -Average).Average)
+    $jit = 0; if ($idle.Count -gt 1) { $d = @(); for ($i = 1; $i -lt $idle.Count; $i++) { $d += [Math]::Abs($idle[$i] - $idle[$i - 1]) }; $jit = [int][Math]::Round(($d | Measure-Object -Average).Average) }
+    Emit 'SPD' @('ping', $pingAvg, $jit, $how)
+    $res = @{}
+    foreach ($ph in @(@('down', 6, "$base/__down?bytes=200000000"), @('up', 4, "$base/__up"))) {
+        $name = $ph[0]
+        Emit 'SPD' @('phase', $name, 0, 0)
+        [WbSpeed]::Start($name, $ph[2], $ph[1])
+        $t0 = Get-Date; $last = 0L; $lastT = 0.0; $base0 = -1L; $tb = 0.0; $loaded = @(); $nextPing = 1.0
+        while ($true) {
+            Start-Sleep -Milliseconds 350
+            $t = ((Get-Date) - $t0).TotalSeconds
+            $b = [WbSpeed]::Bytes
+            if ($t -gt $lastT + 0.2) { $inst = ($b - $last) * 8 / 1e6 / ($t - $lastT); $last = $b; $lastT = $t } else { $inst = 0 }
+            if ($base0 -lt 0 -and $t -ge $warm) { $base0 = $b; $tb = $t }
+            $pc = [int][Math]::Min(100, 100 * $t / ($secs + $warm))
+            Emit 'SPD' @('tick', $name, [Math]::Round($inst, 1), $pc)
+            if ($name -eq 'down' -and $t -ge $nextPing) { $nextPing = $t + 1.2; $lp = Speed-Ping '1.1.1.1'; if ($lp -ge 0) { $loaded += $lp } }
+            if ($t -ge ($secs + $warm)) { break }
+            if ([WbSpeed]::Err -and $b -eq 0 -and $t -gt 5) { break }
+        }
+        $tEnd = ((Get-Date) - $t0).TotalSeconds; $bEnd = [WbSpeed]::Bytes
+        $err = [WbSpeed]::Err
+        [WbSpeed]::StopAll()
+        $mb = 0.0
+        if ($base0 -ge 0 -and $tEnd -gt $tb) { $mb = ($bEnd - $base0) * 8 / 1e6 / ($tEnd - $tb) }
+        $res[$name] = [Math]::Round($mb, 1)
+        if ($name -eq 'down') { $res['loaded'] = $(if ($loaded.Count) { [int][Math]::Round(($loaded | Measure-Object -Average).Average) } else { -1 }) }
+        if ($mb -le 0 -and $err) { Emit 'SPD' @('error', "วัด$(if ($name -eq 'down') { 'ดาวน์โหลด' } else { 'อัปโหลด' })ไม่สำเร็จ: $err"); return }
+    }
+    $bloat = if ($res['loaded'] -ge 0) { $res['loaded'] - $pingAvg } else { -1 }
+    $grade = if ($bloat -lt 0) { '-' } elseif ($bloat -lt 30) { 'A' } elseif ($bloat -lt 60) { 'B' } elseif ($bloat -lt 120) { 'C' } elseif ($bloat -lt 250) { 'D' } else { 'F' }
+    Emit 'SPD' @('result', $res['down'], $res['up'], $pingAvg, $jit, $res['loaded'], $grade)
+    try { Add-Content -LiteralPath (Speed-Hist-File) -Value ("{0},{1},{2},{3},{4}" -f (Get-Date).ToString('yyyy-MM-dd HH:mm'), $res['down'], $res['up'], $pingAvg, $jit) -Encoding UTF8 } catch {}
+    Log "✔ วัดความเร็ว: ดาวน์โหลด $($res['down']) Mbps อัปโหลด $($res['up']) Mbps ปิง $pingAvg ms"
+}
+# ---------- ดูอุปกรณ์ในเครือข่าย (ARP + ping เท่านั้น ไม่สแกนพอร์ต) ----------
+function Dev-Dir { $d = Join-Path $global:DataRoot 'devices'; if (-not (Test-Path -LiteralPath $d)) { New-Item -ItemType Directory -Path $d -Force | Out-Null }; return $d }
+function Dev-ReadMap([string]$file) {
+    $m = @{}; $f = Join-Path (Dev-Dir) $file
+    if (Test-Path -LiteralPath $f) { foreach ($l in (Get-Content -LiteralPath $f -Encoding UTF8)) { $p = $l -split "`t", 2; if ($p.Count -ge 2) { $m[$p[0]] = $p[1] } } }
+    return $m
+}
+function Dev-Emit {
+    $f = Join-Path (Dev-Dir) 'last.tsv'
+    if (-not (Test-Path -LiteralPath $f)) { return }
+    $names = Dev-ReadMap 'names.tsv'; $oui = Dev-ReadMap 'oui.tsv'
+    foreach ($l in (Get-Content -LiteralPath $f -Encoding UTF8)) {
+        $p = $l -split "`t"; if ($p.Count -lt 6) { continue }
+        $mac = $p[1]; $pre = ($mac -replace '-', '').Substring(0, 6)
+        $vendor = ''; if ($oui.ContainsKey($pre) -and $oui[$pre] -ne '-') { $vendor = $oui[$pre] }
+        $rnd = 0; try { $rnd = [int](([Convert]::ToInt32($mac.Substring(0, 2), 16) -band 2) -ne 0) } catch {}
+        Emit 'DEV' @($p[0], $mac, $p[2], $p[3], $p[4], $(if ($names.ContainsKey($mac)) { $names[$mac] } else { '' }), $vendor, $rnd, $p[5])
+    }
+}
+function Dev-Scan {
+    $a = Need-Wifi
+    $ipc = @(Get-NetIPAddress -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.IPAddress -notlike '169.254.*' })
+    if (-not $ipc.Count) { Emit 'DEVERR' @('การ์ดที่ใช้อยู่ยังไม่มี IP (ยังไม่ได้เชื่อมต่อ)'); return }
+    $my = $ipc[0].IPAddress; $pl = [int]$ipc[0].PrefixLength
+    if ($pl -lt 24) { $pl = 24 }
+    if ($pl -gt 30) { Emit 'DEVERR' @('เครือข่ายเล็กเกินไปที่จะสแกน'); return }
+    $ipInt = [uint32]0; foreach ($o in ($my -split '\.')) { $ipInt = ($ipInt -shl 8) -bor [uint32]$o }
+    $maskInt = [uint32]([Math]::Pow(2, 32) - [Math]::Pow(2, 32 - $pl))
+    $net = $ipInt -band $maskInt; $bc = $net -bor (-bnot $maskInt -band [uint32]4294967295)
+    $ips = New-Object System.Collections.ArrayList
+    for ($n = $net + 1; $n -lt $bc; $n++) {
+        $s = "{0}.{1}.{2}.{3}" -f (($n -shr 24) -band 255), (($n -shr 16) -band 255), (($n -shr 8) -band 255), ($n -band 255)
+        if ($s -ne $my) { [void]$ips.Add($s) }
+    }
+    Log "… สแกนเครือข่าย $($ips.Count) ที่อยู่ (ping + ARP)"
+    $pings = @(); $tasks = New-Object System.Collections.ArrayList
+    foreach ($ip in $ips) { $pg = New-Object Net.NetworkInformation.Ping; $pings += $pg; [void]$tasks.Add($pg.SendPingAsync($ip, 900)) }
+    try { [void][Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]$tasks.ToArray(), 8000) } catch {}
+    foreach ($pg in $pings) { try { $pg.Dispose() } catch {} }
+    Start-Sleep -Milliseconds 300
+    $set = @{}; foreach ($i in $ips) { $set[$i] = $true }
+    $nb = @(Get-NetNeighbor -InterfaceIndex $a.ifIndex -AddressFamily IPv4 -ErrorAction SilentlyContinue | Where-Object { $_.State -in 'Reachable', 'Stale', 'Delay', 'Probe', 'Permanent' -and $set.ContainsKey($_.IPAddress) -and $_.LinkLayerAddress -and $_.LinkLayerAddress -notmatch '^(FF-FF-FF|01-00-5E|00-00-00-00)' })
+    $gw = ''; try { $gw = "$(Get-GatewayOf $a)" } catch {}
+    $rows = New-Object System.Collections.ArrayList
+    foreach ($n in $nb) { [void]$rows.Add([pscustomobject]@{ ip = $n.IPAddress; mac = ("" + $n.LinkLayerAddress).ToUpper(); me = 0 }) }
+    $myMac = ("" + $a.MacAddress).ToUpper(); if ($myMac) { [void]$rows.Add([pscustomobject]@{ ip = $my; mac = $myMac; me = 1 }) }
+    # ชื่อเครื่อง (reverse DNS) แบบขนาน
+    $dns = @{}; $dt = @{}
+    foreach ($r in $rows) { if ($r.me -eq 0) { try { $dt[$r.ip] = [Net.Dns]::GetHostEntryAsync($r.ip) } catch {} } }
+    try { [void][Threading.Tasks.Task]::WaitAll([Threading.Tasks.Task[]]@($dt.Values), 2500) } catch {}
+    foreach ($k in $dt.Keys) { try { if ($dt[$k].IsCompleted -and -not $dt[$k].IsFaulted) { $dns[$k] = ("" + $dt[$k].Result.HostName) } } catch {} }
+    $kf = Join-Path (Dev-Dir) 'known.tsv'; $firstRun = -not (Test-Path -LiteralPath $kf)
+    $known = Dev-ReadMap 'known.tsv'
+    $out = New-Object System.Collections.ArrayList; $newN = 0
+    foreach ($r in ($rows | Sort-Object { [version]$_.ip })) {
+        $hn = ''; if ($dns.ContainsKey($r.ip)) { $hn = ($dns[$r.ip] -replace '[^\p{L}\p{N} ._-]', '').Trim(); if ($hn.Length -gt 40) { $hn = $hn.Substring(0, 40) } }
+        $isNew = 0; if (-not $firstRun -and -not $known.ContainsKey($r.mac) -and $r.me -eq 0) { $isNew = 1; $newN++ }
+        [void]$out.Add(("{0}`t{1}`t{2}`t{3}`t{4}`t{5}" -f $r.ip, $r.mac, $hn, $(if ($r.ip -eq $gw) { 1 } else { 0 }), $r.me, $isNew))
+        if (-not $known.ContainsKey($r.mac)) { Add-Content -LiteralPath $kf -Value ("{0}`t{1}" -f $r.mac, (Get-Date).ToString('yyyy-MM-dd')) -Encoding UTF8 }
+    }
+    [IO.File]::WriteAllLines((Join-Path (Dev-Dir) 'last.tsv'), [string[]]$out.ToArray(), (New-Object Text.UTF8Encoding($false)))
+    Emit 'DEVMETA' @($out.Count, $newN, $(if ($firstRun) { 1 } else { 0 }), $my, $pl)
+    Dev-Emit
+    Log "✔ พบอุปกรณ์ $($out.Count) เครื่อง (ใหม่ $newN)"
+}
+function Dev-Vendor {
+    $f = Join-Path (Dev-Dir) 'last.tsv'
+    if (-not (Test-Path -LiteralPath $f)) { return }
+    $oui = Dev-ReadMap 'oui.tsv'; $of = Join-Path (Dev-Dir) 'oui.tsv'
+    try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
+    $todo = @(); foreach ($l in (Get-Content -LiteralPath $f -Encoding UTF8)) {
+        $p = $l -split "`t"; if ($p.Count -lt 6) { continue }
+        $pre = ($p[1] -replace '-', '').Substring(0, 6)
+        $rnd = (([Convert]::ToInt32($p[1].Substring(0, 2), 16) -band 2) -ne 0)
+        if (-not $rnd -and -not $oui.ContainsKey($pre) -and ($todo -notcontains $pre)) { $todo += $pre }
+    }
+    $todo = @($todo | Select-Object -First 12); $i = 0
+    foreach ($pre in $todo) {
+        if ($i++ -gt 0) { Start-Sleep -Milliseconds 1200 }
+        $v = '-'
+        try { $r = Invoke-RestMethod -Uri ("https://api.macvendors.com/{0}:{1}:{2}" -f $pre.Substring(0, 2), $pre.Substring(2, 2), $pre.Substring(4, 2)) -TimeoutSec 8 -UserAgent 'WiFiBoosterPro' -ErrorAction Stop
+            $v = ("" + $r) -replace "[^\p{L}\p{N} .,&'()/-]", ''; $v = $v.Trim(); if ($v.Length -gt 40) { $v = $v.Substring(0, 40) }; if (-not $v) { $v = '-' } }
+        catch { if ("$($_.Exception.Message)" -match '429') { Log '⚠ macvendors จำกัดจำนวนครั้ง ลองใหม่ภายหลัง'; break } }
+        Add-Content -LiteralPath $of -Value ("{0}`t{1}" -f $pre, $v) -Encoding UTF8
+    }
+    Dev-Emit
+}
+function Dev-Name([string]$mac, [string]$name) {
+    if ($mac -notmatch '^[0-9A-F]{2}(-[0-9A-F]{2}){5}$') { throw 'MAC ไม่ถูกต้อง' }
+    $name = ("" + $name).Trim()
+    if ($name -and $name -notmatch '^[\p{L}\p{M}\p{N} ._-]{1,30}$') { throw 'ชื่อใช้ได้เฉพาะตัวอักษร ตัวเลข เว้นวรรค จุด ขีด (ไม่เกิน 30 ตัว)' }
+    $nf = Join-Path (Dev-Dir) 'names.tsv'
+    $keep = @(); if (Test-Path -LiteralPath $nf) { $keep = @(Get-Content -LiteralPath $nf -Encoding UTF8 | Where-Object { $_ -notlike "$mac`t*" }) }
+    if ($name) { $keep += ("{0}`t{1}" -f $mac, $name) }
+    [IO.File]::WriteAllLines($nf, [string[]]$keep, (New-Object Text.UTF8Encoding($false)))
+    Dev-Emit
+}
+# ---------- อัปเดตในตัว: โหลด Setup.exe จาก Release ของ repo นี้เท่านั้น แล้วตรวจ SHA256 ก่อนเสมอ ----------
+function Upd-Install {
+    $repo = 'pondykk1322/WiFiBoosterPro'
+    $dir = Join-Path $env:TEMP 'WiFiBoosterPro-update'
+    try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
+    $hdr = @{ 'User-Agent' = 'WiFiBoosterPro'; 'Accept' = 'application/vnd.github+json' }
+    try {
+        $r = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -Headers $hdr -TimeoutSec 15 -ErrorAction Stop
+    } catch { Emit 'UPDDL' @('fail', '', "เปิด Release ไม่ได้: $($_.Exception.Message)"); return }
+    $tag = ("" + $r.tag_name).Trim().TrimStart('v', 'V')
+    try { if (-not ([version]($tag -replace '[^\d.].*$', '') -gt [version]"$env:WB_VER")) { Emit 'UPDDL' @('fail', $tag, 'ตอนนี้ใช้เวอร์ชันล่าสุดอยู่แล้ว'); return } } catch { Emit 'UPDDL' @('fail', $tag, "อ่านเลขเวอร์ชัน '$tag' ไม่ได้"); return }
+    $asset = @($r.assets | Where-Object { $_.name -eq 'WiFiBoosterPro-Setup.exe' }) | Select-Object -First 1
+    if (-not $asset) { Emit 'UPDDL' @('fail', $tag, 'ใน Release ไม่มีไฟล์ WiFiBoosterPro-Setup.exe'); return }
+    $url = "" + $asset.browser_download_url
+    if ($url -notmatch '^https://github\.com/pondykk1322/WiFiBoosterPro/releases/download/[^/]+/WiFiBoosterPro-Setup\.exe$') { Emit 'UPDDL' @('fail', $tag, 'ที่อยู่ไฟล์ไม่ตรงกับ repo ของโปรแกรม จึงไม่ดาวน์โหลด'); return }
+    if ([int64]$asset.size -gt 300MB) { Emit 'UPDDL' @('fail', $tag, 'ไฟล์ใหญ่ผิดปกติ จึงไม่ดาวน์โหลด'); return }
+    # ค่า SHA256: จากไฟล์ WiFiBoosterPro-Setup.exe.sha256 ใน Release หรือบรรทัดในคำอธิบาย Release
+    $want = ''
+    $hAsset = @($r.assets | Where-Object { $_.name -eq 'WiFiBoosterPro-Setup.exe.sha256' }) | Select-Object -First 1
+    if ($hAsset -and ("" + $hAsset.browser_download_url) -match '^https://github\.com/pondykk1322/WiFiBoosterPro/releases/download/[^/]+/WiFiBoosterPro-Setup\.exe\.sha256$') {
+        try { $t = ("" + (Invoke-RestMethod -Uri $hAsset.browser_download_url -Headers @{ 'User-Agent' = 'WiFiBoosterPro' } -TimeoutSec 15 -ErrorAction Stop)); if ($t -match '(?i)\b([0-9a-f]{64})\b') { $want = $Matches[1].ToLower() } } catch {}
+    }
+    if (-not $want -and ("" + $r.body) -match '(?i)setup\.exe[^0-9a-f]{0,60}([0-9a-f]{64})') { $want = $Matches[1].ToLower() }
+    if (-not $want) { Emit 'UPDDL' @('fail', $tag, 'Release ไม่มีค่า SHA256 ของ Setup.exe (แนบไฟล์ WiFiBoosterPro-Setup.exe.sha256 หรือเขียนค่าในคำอธิบาย Release) จึงไม่ติดตั้งให้อัตโนมัติ'); return }
+    if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
+    New-Item -ItemType Directory -Path $dir -Force | Out-Null
+    $file = Join-Path $dir 'WiFiBoosterPro-Setup.exe'
+    Log "… กำลังดาวน์โหลดเวอร์ชัน $tag"
+    try { $ProgressPreference = 'SilentlyContinue'; Invoke-WebRequest -Uri $url -OutFile $file -UseBasicParsing -Headers @{ 'User-Agent' = 'WiFiBoosterPro' } -TimeoutSec 600 -ErrorAction Stop }
+    catch { Emit 'UPDDL' @('fail', $tag, "ดาวน์โหลดไม่สำเร็จ: $($_.Exception.Message)"); return }
+    $got = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLower()
+    if ($got -ne $want) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue; Emit 'UPDDL' @('fail', $tag, 'ค่า SHA256 ไม่ตรง ไฟล์อาจเสียหายหรือถูกแก้ไข จึงไม่ติดตั้ง'); return }
+    [IO.File]::WriteAllText((Join-Path $dir 'verified.txt'), $got, (New-Object Text.UTF8Encoding($false)))
+    Emit 'UPDDL' @('ok', $tag, 'ตรวจ SHA256 ผ่านแล้ว')
+    Log "✔ ดาวน์โหลดและตรวจ SHA256 เวอร์ชัน $tag แล้ว"
 }
 # ---------- ตรวจระบบ / รายงานปัญหา ----------
 function Get-WebView2Ver {
@@ -350,10 +623,170 @@ function Vpn-Ping([string]$only) {
         Emit 'VPNPING' @($n, $ip.ToString(), $avg, $loss, $method, $geo[0], $geo[1])
     }
 }
+# ---------- VPN Gate (รายชื่อเซิร์ฟเวอร์ฟรีจากมหาวิทยาลัยสึคุบะ) ----------
+function Vpn-GateFetch {
+    $dir = Vpn-Dir; $raw = Join-Path $dir 'vg.raw'; $text = $null; $src = 'live'; $err = ''
+    try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
+    foreach ($u in @('https://www.vpngate.net/api/iphone/', 'http://www.vpngate.net/api/iphone/')) {
+        try {
+            $r = Invoke-WebRequest -Uri $u -UseBasicParsing -TimeoutSec 30 -UserAgent 'WiFiBoosterPro' -ErrorAction Stop
+            $c = $r.Content
+            if ($c -is [byte[]]) { $c = [Text.Encoding]::UTF8.GetString($c) }
+            if ($c -and $c.Length -gt 2000 -and $c -match 'HostName') { $text = $c; break }
+        } catch { $err = $_.Exception.Message }
+    }
+    if ($text) { [IO.File]::WriteAllText($raw, $text, (New-Object Text.UTF8Encoding($false))) }
+    elseif (Test-Path -LiteralPath $raw) { $text = [IO.File]::ReadAllText($raw, [Text.Encoding]::UTF8); $src = 'cache'; Log "⚠ เชื่อมต่อ VPN Gate ไม่ได้ ($err) ใช้รายชื่อที่เก็บไว้ครั้งก่อน" }
+    else { Emit 'VGMETA' @(0, 'none', $err); Log "✘ โหลดรายชื่อ VPN Gate ไม่ได้: $err (บางประเทศ/เครือข่ายบล็อกเว็บนี้ ลองต่อ VPN อื่นก่อนหรือใช้เน็ตมือถือ)"; return }
+    $rows = New-Object System.Collections.ArrayList
+    foreach ($l in ($text -split "`r?`n")) {
+        if (-not $l -or $l[0] -eq '*' -or $l[0] -eq '#') { continue }
+        $f = $l.Split(',')
+        if ($f.Count -lt 15) { continue }
+        $ip = $f[1].Trim(); $cc = $f[6].Trim()
+        if ($ip -notmatch '^\d{1,3}(\.\d{1,3}){3}$' -or $cc -notmatch '^[A-Z]{2}$') { continue }
+        $sc = 0; [void][int64]::TryParse($f[2], [ref]$sc)
+        $pg = 0; [void][int]::TryParse($f[3], [ref]$pg)
+        $sp = 0; [void][int64]::TryParse($f[4], [ref]$sp)
+        $ses = 0; [void][int]::TryParse($f[7], [ref]$ses)
+        $up = 0; [void][int64]::TryParse($f[8], [ref]$up)
+        $cn = ($f[5] -replace "[^A-Za-z .'()-]", '').Trim(); if ($cn.Length -gt 40) { $cn = $cn.Substring(0, 40) }
+        $lg = ($f[11] -replace "[^A-Za-z0-9 .,_/-]", '').Trim(); if ($lg.Length -gt 40) { $lg = $lg.Substring(0, 40) }
+        [void]$rows.Add([pscustomobject]@{ ip = $ip; cc = $cc; cn = $cn; ping = $pg; mbps = [math]::Round($sp / 1e6, 1); score = $sc; ses = $ses; days = [math]::Round($up / 86400000.0, 1); log = $lg })
+    }
+    $top = @($rows | Sort-Object score -Descending | Select-Object -First 200)
+    foreach ($x in $top) { Emit 'VG' @($x.ip, $x.cc, $x.cn, $x.ping, $x.mbps, $x.score, $x.ses, $x.days, $x.log) }
+    $age = ''; if ($src -eq 'cache') { try { $age = (Get-Item -LiteralPath $raw).LastWriteTime.ToString('yyyy-MM-dd HH:mm') } catch {} }
+    Emit 'VGMETA' @($top.Count, $src, $age)
+    Log "✔ โหลดรายชื่อ VPN Gate แล้ว $($top.Count) เซิร์ฟเวอร์"
+}
+function Vpn-GateAdd([string]$ips) {
+    $raw = Join-Path (Vpn-Dir) 'vg.raw'
+    if (-not (Test-Path -LiteralPath $raw)) { Fail 'ยังไม่ได้โหลดรายชื่อ VPN Gate'; return }
+    $want = @($ips -split ',' | Where-Object { $_ -match '^\d{1,3}(\.\d{1,3}){3}$' } | Select-Object -First 30)
+    $text = [IO.File]::ReadAllText($raw, [Text.Encoding]::UTF8)
+    $added = 0
+    foreach ($l in ($text -split "`r?`n")) {
+        if (-not $l -or $l[0] -eq '*' -or $l[0] -eq '#') { continue }
+        $f = $l.Split(','); if ($f.Count -lt 15) { continue }
+        $ip = $f[1].Trim(); if ($want -notcontains $ip) { continue }
+        $cc = $f[6].Trim(); if ($cc -notmatch '^[A-Z]{2}$') { continue }
+        $name = "VG-$cc-$ip"; if (-not (Test-VpnName $name)) { continue }
+        try {
+            $cfg = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($f[14].Trim()))
+            if ($cfg.Length -gt 262144 -or $cfg -notmatch '(?m)^\s*remote\s+') { continue }
+            [IO.File]::WriteAllText((Join-Path (Vpn-Dir) "$name.ovpn"), $cfg, (New-Object Text.UTF8Encoding($false)))
+            try {
+                $gf = Join-Path (Vpn-Dir) 'geo.csv'
+                $has = (Test-Path -LiteralPath $gf) -and (@(Get-Content -LiteralPath $gf -Encoding UTF8 | Where-Object { $_ -like "$ip`t*" }).Count -gt 0)
+                if (-not $has) { $cn = ($f[5] -replace "[^A-Za-z .'()-]", '').Trim(); Add-Content -LiteralPath $gf -Value "$ip`t$cc`t$cn" -Encoding UTF8 }
+            } catch {}
+            Emit 'VGADDED' @($name, $ip); $added++
+        } catch {}
+    }
+    Log "✔ เพิ่มโปรไฟล์จาก VPN Gate $added รายการ"
+}
+# ---------- Kill switch (ใช้ Windows Firewall) ----------
+function Ks-File { Join-Path (Vpn-Dir) 'ks.json' }
+function Ks-Active { Test-Path -LiteralPath (Ks-File) }
+function Ks-Read { try { return (Get-Content -LiteralPath (Ks-File) -Raw -Encoding UTF8 | ConvertFrom-Json) } catch { return $null } }
+function Ks-AllowIps([string[]]$ips, [string]$tag) {
+    foreach ($ip in $ips) {
+        if ($ip -notmatch '^\d{1,3}(\.\d{1,3}){3}$') { continue }
+        $nm = "WBP KS allow $ip"
+        if (-not (Get-NetFirewallRule -DisplayName $nm -ErrorAction SilentlyContinue)) {
+            New-NetFirewallRule -DisplayName $nm -Group 'WBP-KillSwitch' -Direction Outbound -Action Allow -RemoteAddress $ip -Profile Any | Out-Null
+        }
+    }
+}
+function Ks-On([string]$srv, [string]$tun, [bool]$lan) {
+    if ($srv -notmatch '^\d{1,3}(\.\d{1,3}){3}$') { Emit 'KS' @('error', 'ไม่ทราบ IP เซิร์ฟเวอร์ VPN จึงไม่เปิด Kill switch (เพื่อไม่ให้เน็ตถูกตัดโดยไม่จำเป็น)'); return }
+    $profs = @(Get-NetFirewallProfile -ErrorAction Stop)
+    $off = @($profs | Where-Object { -not $_.Enabled } | ForEach-Object { $_.Name })
+    if ($off.Count) { Emit 'KS' @('error', "ไฟร์วอลล์ Windows ปิดอยู่ ($($off -join ', ')) Kill switch จะไม่ทำงาน เปิดไฟร์วอลล์ก่อน"); return }
+    if (-not (Ks-Active)) {
+        $prev = @{}; foreach ($pf in $profs) { $prev["$($pf.Name)"] = "$($pf.DefaultOutboundAction)" }
+        $obj = [pscustomobject]@{ prev = $prev; srv = $srv; time = (Get-Date).ToString('s') }
+        [IO.File]::WriteAllText((Ks-File), ($obj | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding($false)))
+    } else {
+        $o = Ks-Read; if ($o) { $o.srv = $srv; [IO.File]::WriteAllText((Ks-File), ($o | ConvertTo-Json -Depth 4), (New-Object Text.UTF8Encoding($false))) }
+    }
+    Get-NetFirewallRule -Group 'WBP-KillSwitch' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
+    $g = 'WBP-KillSwitch'
+    Ks-AllowIps @($srv) ''
+    if ($tun -match '^\d{1,3}(\.\d{1,3}){3}$') { New-NetFirewallRule -DisplayName 'WBP KS tunnel' -Group $g -Direction Outbound -Action Allow -LocalAddress $tun -Profile Any | Out-Null }
+    New-NetFirewallRule -DisplayName 'WBP KS loopback' -Group $g -Direction Outbound -Action Allow -RemoteAddress @('127.0.0.0/8', '::1') -Profile Any | Out-Null
+    New-NetFirewallRule -DisplayName 'WBP KS dhcp' -Group $g -Direction Outbound -Action Allow -Protocol UDP -RemotePort 67 -Profile Any | Out-Null
+    if ($lan) {
+        New-NetFirewallRule -DisplayName 'WBP KS lan' -Group $g -Direction Outbound -Action Allow -RemoteAddress @('192.168.0.0/16', '172.16.0.0/12', '169.254.0.0/16') -Profile Any | Out-Null
+        # กันไม่ให้ถาม DNS กับเราท์เตอร์/ISP นอกอุโมงค์ (Block ชนะ Allow)
+        $gws = @(Get-NetRoute -DestinationPrefix '0.0.0.0/0' -ErrorAction SilentlyContinue | Where-Object { $_.NextHop -match '^\d' -and $_.NextHop -ne '0.0.0.0' } | ForEach-Object { $_.NextHop } | Select-Object -Unique)
+        if ($gws.Count) {
+            New-NetFirewallRule -DisplayName 'WBP KS block dns udp' -Group $g -Direction Outbound -Action Block -Protocol UDP -RemotePort @(53, 853) -RemoteAddress $gws -Profile Any | Out-Null
+            New-NetFirewallRule -DisplayName 'WBP KS block dns tcp' -Group $g -Direction Outbound -Action Block -Protocol TCP -RemotePort @(53, 853) -RemoteAddress $gws -Profile Any | Out-Null
+        }
+    }
+    Set-NetFirewallProfile -Profile Domain, Private, Public -DefaultOutboundAction Block
+    Emit 'KS' @('on', "Kill switch ทำงาน: ถ้า VPN หลุด เน็ตจะถูกตัดจนกว่าจะต่อกลับหรือกดปิด")
+    Log '🛡 เปิด Kill switch แล้ว'
+}
+function Ks-Off([bool]$quiet) {
+    $o = Ks-Read
+    Get-NetFirewallRule -Group 'WBP-KillSwitch' -ErrorAction SilentlyContinue | Remove-NetFirewallRule -ErrorAction SilentlyContinue
+    foreach ($n in 'Domain', 'Private', 'Public') {
+        $v = 'Allow'
+        if ($o -and $o.prev) { $pv = "$($o.prev.$n)"; if ($pv -in 'Allow', 'Block', 'NotConfigured') { $v = $pv } }
+        try { Set-NetFirewallProfile -Profile $n -DefaultOutboundAction $v -ErrorAction Stop } catch { try { Set-NetFirewallProfile -Profile $n -DefaultOutboundAction Allow } catch {} }
+    }
+    Remove-Item -LiteralPath (Ks-File) -Force -ErrorAction SilentlyContinue
+    Emit 'KS' @('off', '')
+    if (-not $quiet) { Log '✔ ปิด Kill switch และคืนค่าไฟร์วอลล์แล้ว' }
+}
+function Ks-Status { if (Ks-Active) { Emit 'KS' @('on', 'Kill switch ยังทำงานอยู่') } else { Emit 'KS' @('off', '') } }
+# เปิดแอปใหม่แล้วพบว่า Kill switch ค้าง (เช่นแอปดับตอนเปิดอยู่) และไม่มี OpenVPN ทำงานอยู่ ให้คืนเน็ตให้เอง
+function Ks-Recover {
+    if (-not (Ks-Active)) { Emit 'KS' @('off', ''); return }
+    $running = $false; try { $running = [bool](Get-Process -Name 'openvpn' -ErrorAction SilentlyContinue) } catch {}
+    if ($running) { Emit 'KS' @('on', 'Kill switch ยังทำงานอยู่'); return }
+    Ks-Off $false
+    Log '⚠ พบ Kill switch ค้างจากครั้งก่อน คืนค่าไฟร์วอลล์ให้แล้ว'
+}
+# ---------- ตรวจ DNS รั่ว ----------
+function Vpn-DnsLeak {
+    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+    try { Clear-DnsClientCache } catch {}
+    $res = $null
+    try { $res = @(Resolve-DnsName -Name 'whoami.akamai.net' -Type A -DnsOnly -ErrorAction Stop | Where-Object { $_.Type -eq 'A' } | ForEach-Object { $_.IPAddress }) } catch {}
+    if (-not $res -or $res.Count -eq 0) {
+        $o = (Get-Native 'nslookup' @('whoami.akamai.net')) -join "`n"
+        $m = [regex]::Matches($o, '(\d{1,3}(?:\.\d{1,3}){3})')
+        if ($m.Count -ge 2) { $res = @($m[$m.Count - 1].Value) }
+    }
+    if (-not $res -or $res.Count -eq 0) { Emit 'DNSLEAK' @('unknown', '', '', '', '', '', 'ตรวจไม่ได้: ถามชื่อ whoami.akamai.net ไม่สำเร็จ (เน็ตหลุด หรือ DNS ถูกบล็อก)'); return }
+    $rip = $res[0]
+    $info = $null; $me = $null
+    try { $info = Invoke-RestMethod -Uri "https://ipwho.is/${rip}?fields=success,country_code,connection" -TimeoutSec 8 -ErrorAction Stop } catch {}
+    try { $me = Invoke-RestMethod -Uri 'https://ipwho.is/?fields=success,ip,country_code,connection' -TimeoutSec 8 -ErrorAction Stop } catch {}
+    $rcc = ''; $risp = ''; $rasn = ''; $ecc = ''; $eisp = ''
+    if ($info -and $info.success) { $rcc = "$($info.country_code)"; $risp = "$($info.connection.isp)"; $rasn = "$($info.connection.asn)" }
+    if ($me -and $me.success) { $ecc = "$($me.country_code)"; $eisp = "$($me.connection.isp)" }
+    $realAsn = ''; $realIsp = ''
+    try { $rj = Get-Content -LiteralPath (Join-Path (Vpn-Dir) 'real.json') -Raw -Encoding UTF8 | ConvertFrom-Json; $realAsn = "$($rj.asn)"; $realIsp = "$($rj.isp)" } catch {}
+    $public = $risp -match 'Google|Cloudflare|Quad9|OpenDNS|Cisco'
+    $st = 'ok'; $why = "DNS ที่ตอบคือ $rip"
+    if ($realAsn -and $rasn -and $realAsn -eq $rasn) { $st = 'leak'; $why = "DNS ไปออกที่ผู้ให้บริการเดิมของคุณ ($realIsp) ไม่ได้ผ่านอุโมงค์ VPN" }
+    elseif (-not $realAsn -and $rcc -and $ecc -and $rcc -ne $ecc -and -not $public) { $st = 'maybe'; $why = "ประเทศของ DNS ($rcc) ไม่ตรงกับประเทศที่ออกเน็ต ($ecc) อาจรั่ว (ไม่มีข้อมูลผู้ให้บริการเดิมไว้เทียบ)" }
+    elseif ($public) { $why = "ใช้ DNS สาธารณะ ($risp) ซึ่งไม่ใช่ผู้ให้บริการเน็ตเดิมของคุณ" }
+    else { $why = "DNS ไม่ได้ออกที่ผู้ให้บริการเดิมของคุณ ($risp)" }
+    Emit 'DNSLEAK' @($st, $rip, $rcc, $risp, $ecc, $eisp, $why)
+    Log "ตรวจ DNS รั่ว: $st - $why"
+}
 function Run-Vpn($name) {
     $run = Join-Path (Vpn-Dir) 'run'
     if (-not (Test-Path $run)) { New-Item -ItemType Directory -Path $run -Force | Out-Null }
     $auth = Join-Path $run 'auth.txt'; $pidf = Join-Path $run 'openvpn.pid'; $log = Join-Path $run 'openvpn.log'; $cfg = Join-Path $run 'active.ovpn'
+    $optf = Join-Path $run 'opts.txt'; $opt = @{ ks = '0'; nodns = '0'; lan = '1' }
+    try { foreach ($ol in (Get-Content -LiteralPath $optf -Encoding ASCII -ErrorAction Stop)) { if ($ol -match '^(ks|nodns|lan)=([01])$') { $opt[$Matches[1]] = $Matches[2] } } } catch {}
     try {
         if (-not (Test-VpnName $name)) { Emit 'VPN' @('error', '', 'ชื่อโปรไฟล์ไม่ถูกต้อง'); return }
         $exe = Find-OpenVpn
@@ -361,10 +794,30 @@ function Run-Vpn($name) {
         $src = Join-Path (Vpn-Dir) "$name.ovpn"
         if (-not (Test-Path -LiteralPath $src)) { Emit 'VPN' @('error', '', 'ไม่พบไฟล์โปรไฟล์'); return }
         $c = Get-VpnClean (Get-Content -LiteralPath $src -Raw -Encoding UTF8)
-        if ($c.Ext.Count) { Emit 'VPN' @('error', '', 'ไฟล์ .ovpn นี้อ้างไฟล์ภายนอก (' + ($c.Ext -join ', ') + ') ต้องเป็นไฟล์ที่ฝังใบรับรองไว้ในไฟล์เดียว'); return }
+        if ($c.Ext.Count) { Emit 'VPN' @('error', '', 'ไฟล์ .ovpn นี้อ้างไฟล์ภายนอก (' + ($c.Ext -join ', ') + ') ลบโปรไฟล์แล้วนำเข้าใหม่พร้อมเลือกไฟล์ใบรับรอง/คีย์ไปด้วยกัน'); return }
         if ($c.NeedAuth -and -not (Test-Path $auth)) { Emit 'VPN' @('error', '', 'โปรไฟล์นี้ต้องใช้ชื่อผู้ใช้และรหัสผ่าน'); return }
         if ($c.Blocked.Count) { Log ('⚠ ตัดคำสั่งที่รันโปรแกรมภายนอกได้ออก: ' + ($c.Blocked -join ', ')) }
-        [IO.File]::WriteAllText($cfg, $c.Text, (New-Object Text.UTF8Encoding($false)))
+        $ksOn = Ks-Active
+        $cfgText = $c.Text
+        if ($ksOn) {
+            # ขณะ Kill switch ทำงาน หาชื่อโฮสต์ไม่ได้ จึงเปิดช่องให้เฉพาะ IP ของเซิร์ฟเวอร์ที่โปรไฟล์นี้ใช้ แล้วแทนชื่อด้วย IP
+            $lastSrv = ''; try { $lastSrv = "$((Ks-Read).srv)" } catch {}
+            $remotes = @([regex]::Matches($cfgText, '(?m)^\s*remote\s+(\S+)'))
+            $ipsToAllow = New-Object System.Collections.ArrayList
+            foreach ($rm in $remotes) {
+                $hn = $rm.Groups[1].Value
+                if ($hn -match '^\d{1,3}(\.\d{1,3}){3}$') { [void]$ipsToAllow.Add($hn); continue }
+                $gi = $null; try { $gi = [Net.Dns]::GetHostAddresses($hn) | Where-Object { $_.AddressFamily -eq 'InterNetwork' } | Select-Object -First 1 } catch {}
+                if ($gi) { [void]$ipsToAllow.Add($gi.ToString()); $cfgText = $cfgText -replace ('(?m)^(\s*remote\s+)' + [regex]::Escape($hn) + '(\s|$)'), ('${1}' + $gi.ToString() + '${2}') }
+                elseif ($remotes.Count -eq 1 -and $lastSrv) { [void]$ipsToAllow.Add($lastSrv); $cfgText = $cfgText -replace ('(?m)^(\s*remote\s+)' + [regex]::Escape($hn) + '(\s|$)'), ('${1}' + $lastSrv + '${2}') }
+            }
+            if ($ipsToAllow.Count) { try { Ks-AllowIps @($ipsToAllow) '' } catch {} }
+            Log '… Kill switch ทำงานอยู่ เปิดทางให้เฉพาะเซิร์ฟเวอร์ของโปรไฟล์นี้'
+        } else {
+            try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $rw = Invoke-RestMethod -Uri 'https://ipwho.is/?fields=success,country_code,connection' -TimeoutSec 4 -ErrorAction Stop
+                if ($rw.success) { [IO.File]::WriteAllText((Join-Path (Vpn-Dir) 'real.json'), ((@{ asn = "$($rw.connection.asn)"; isp = "$($rw.connection.isp)"; cc = "$($rw.country_code)" } | ConvertTo-Json)), (New-Object Text.UTF8Encoding($false))) } } catch {}
+        }
+        [IO.File]::WriteAllText($cfg, $cfgText, (New-Object Text.UTF8Encoding($false)))
         Remove-Item -LiteralPath $log -Force -ErrorAction SilentlyContinue
         $a = @('--config', "`"$cfg`"", '--log', "`"$log`"", '--verb', '3', '--connect-retry-max', '5')
         if ($c.NeedAuth) { $a += @('--auth-user-pass', "`"$auth`"", '--auth-nocache') }
@@ -376,10 +829,11 @@ function Run-Vpn($name) {
             if ($c.Cipher) { $a += @('--data-ciphers-fallback', $c.Cipher) }
         }
         if ($c.Comp) { $a += @('--allow-compression', 'yes') }
+        if ($opt.nodns -eq '1') { $a += '--block-outside-dns' }
         Emit 'VPN' @('connecting', '', "กำลังเชื่อมต่อ $name")
         $p = Start-Process -FilePath $exe -ArgumentList ($a -join ' ') -WorkingDirectory $run -WindowStyle Hidden -PassThru
         Set-Content -Path $pidf -Value $p.Id -Encoding ASCII
-        $pos = 0; $ip = ''; $state = 'connecting'; $t0 = Get-Date; $lastMsg = ''; $lastErr = ''
+        $pos = 0; $ip = ''; $state = 'connecting'; $t0 = Get-Date; $lastMsg = ''; $lastErr = ''; $srvIp = ''; $srvPort = ''
         while (-not $p.HasExited) {
             Start-Sleep -Milliseconds 700
             $lines = @()
@@ -387,11 +841,16 @@ function Run-Vpn($name) {
             for ($i = $pos; $i -lt $lines.Count; $i++) {
                 $l = $lines[$i]
                 if ($l -match '(DHCP IP/netmask of|net_addr_v4_add:)\s*(\d+\.\d+\.\d+\.\d+)') { $ip = $Matches[2] }
+                if ($l -match '(link remote:|connection established with|Peer Connection Initiated with)\s*\[AF_INET\](\d+\.\d+\.\d+\.\d+):(\d+)') { $srvIp = $Matches[2]; $srvPort = $Matches[3] }
                 if ($l -match 'Initialization Sequence Completed') {
                     $state = 'connected'
                     if ($c.NeedAuth) { Remove-Item -LiteralPath $auth -Force -ErrorAction SilentlyContinue }
                     $pub = ''; try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; $pub = (Invoke-RestMethod -Uri 'https://api.ipify.org' -TimeoutSec 6).ToString().Trim() } catch {}
                     Emit 'VPN' @('connected', $ip, $pub); Log "✔ เชื่อมต่อ VPN แล้ว ($name)"
+                    Emit 'VPNSRV' @($srvIp, $srvPort, $ip)
+                    if ($opt.ks -eq '1') {
+                        try { Ks-On $srvIp $ip ($opt.lan -eq '1') } catch { Emit 'KS' @('error', "เปิด Kill switch ไม่สำเร็จ: $($_.Exception.Message)"); try { Ks-Off $true } catch {} }
+                    }
                 }
                 elseif ($l -match 'AUTH_FAILED') { Emit 'VPN' @('autherr', '', 'ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง'); Log '✘ VPN: ชื่อผู้ใช้หรือรหัสผ่านไม่ถูกต้อง' }
                 elseif ($l -match 'TLS Error: TLS key negotiation failed|TLS handshake failed') { Emit 'VPN' @('connecting', '', 'ติดต่อเซิร์ฟเวอร์ไม่ได้ (ตรวจที่อยู่/พอร์ต/ไฟร์วอลล์) กำลังลองใหม่'); Log '… VPN: ติดต่อเซิร์ฟเวอร์ไม่ได้ กำลังลองใหม่' }
@@ -1840,7 +2299,14 @@ try {
     switch ($action) {
         'info'      { $a = Get-TargetAdapter; if ($a) { Emit 'ADAPTER' @($a.InterfaceDescription, $a.Status, $(if (Test-IsLan $a) { 'lan' } else { 'wifi' })) } else { Emit 'ADAPTER' @('ไม่พบการ์ดเครือข่าย', '-', 'none') }; Send-Link }
         'upd_check' { Check-Update $a1 }
+        'upd_install' { Upd-Install }
         'preflight' { Run-Preflight }
+        'speed_test' { Speed-Test $a1 '' }
+        'speed_hist' { Speed-Hist }
+        'dev_scan' { Dev-Scan }
+        'dev_vendor' { Dev-Vendor }
+        'dev_name' { Dev-Name $a1 $a2 }
+        'dev_list' { Dev-Emit }
         'report_info' { Run-Report }
         'link_get'  { Send-Link }
         'link_set'  {
@@ -1864,6 +2330,12 @@ try {
         'wd_run'    { Run-Watchdog $a1 }
         'rules_run' { Run-Rules }
         'vpn_run'   { Run-Vpn $a1 }
+        'vg_fetch'  { Vpn-GateFetch }
+        'vg_add'    { Vpn-GateAdd $a1 }
+        'ks_off'    { Ks-Off $false }
+        'ks_status' { Ks-Status }
+        'ks_recover' { Ks-Recover }
+        'vpn_dnsleak' { Vpn-DnsLeak }
         'vpn_env'   { Vpn-Env }
         'vpn_ping'  { Vpn-Ping $a1 }
         'vpn_geo'   { Vpn-GeoAll }

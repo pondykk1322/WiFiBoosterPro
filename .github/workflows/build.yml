@@ -34,4 +34,4 @@ jobs:
           python3 -c "import zipfile;zipfile.ZipFile('/tmp/p.zip','w').writestr('x.txt','x')"
           mcs -sdk:4.5 -codepage:65001 -target:winexe -platform:x64 -out:out/Setup.exe \
             -r:System.Windows.Forms.dll -r:System.Drawing.dll -r:System.IO.Compression.dll -r:System.IO.Compression.FileSystem.dll \
-            -resource:/tmp/p.zip,payload.zip windows/Setup.cs
+            -resource:/tmp/p.zip,payload.zip -resource:windows/license-th.txt,license.txt windows/Setup.cs
