@@ -16,7 +16,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: AssemblyTitle("WiFi Booster Pro")]
 [assembly: AssemblyProduct("WiFi Booster Pro")]
-[assembly: AssemblyVersion("4.3.0.0")]
+[assembly: AssemblyVersion("4.3.1.0")]
 
 namespace WiFiBooster
 {
@@ -240,7 +240,8 @@ namespace WiFiBooster
             string[] dirs = new string[] {
                 Path.Combine(baseDir, "WiFiBoosterPro"),
                 Path.Combine(baseDir, "WiFiBoosterPro", "wv2b"),
-                Path.Combine(Path.GetTempPath(), "WiFiBoosterPro-wv2")
+                Path.Combine(Path.GetTempPath(), "WiFiBoosterPro-wv2"),
+                Path.Combine(Path.GetTempPath(), "WiFiBoosterPro-wv2-" + Guid.NewGuid().ToString("N"))
             };
             Exception last = null;
             for (int i = 0; i < dirs.Length + 1; i++)

@@ -76,7 +76,7 @@ const ALL = [...QUICK,...RECOVER,...DNS,...DNSTOOLS,...DIAG,...BACKUP,...WINTOOL
 ALL.push(['lan_info','plug','ตรวจสาย LAN'],['upd_install','download','ดาวน์โหลดอัปเดต'],['speed_test','gauge','วัดความเร็วเน็ต'],['dev_scan','users','สแกนเครือข่าย']);
 const nameOf = a => (ALL.find(x=>x[0]===a)||[0,0,'งาน'])[2];
 const NOOVERLAY = ['game_ping','speed_test','speed_hist','dev_scan','dev_vendor','dev_name','dev_list'];
-const SILENT = ['speed_test','dev_scan','dev_vendor','upd_install','speed_hist','dev_list','dev_name','vg_fetch','vg_add','ks_off','ks_status','ks_recover','vpn_dnsleak','vpn_geo','vpn_ping','vpn_env','vpn_list','vpn_del','link_get','link_set','upd_check','preflight','rules_load','rules_save','rules_pref','hist_load','mon_pref','info','tweaks','tw_status','checks','caps','drv_load','prof_load','wd_pref','game_list','phone_status','ip_precheck'];
+const SILENT = ['vpn_guifix','speed_test','dev_scan','dev_vendor','upd_install','speed_hist','dev_list','dev_name','vg_fetch','vg_add','ks_off','ks_status','ks_recover','vpn_dnsleak','vpn_geo','vpn_ping','vpn_env','vpn_list','vpn_del','link_get','link_set','upd_check','preflight','rules_load','rules_save','rules_pref','hist_load','mon_pref','info','tweaks','tw_status','checks','caps','drv_load','prof_load','wd_pref','game_list','phone_status','ip_precheck'];
 const SHOW_RESULT = ['quick','balanced','game','stable','save','allsafe','restartwifi','tw_apply','tw_revert','drv_set','drv_rec','drv_reset','revertall','dns_doh','ip_static','ip_auto','ip_all','phone_install','phone_grant','phone_all','phone_launch','phone_status','ip_precheck','lan_info'];
 
 /* ---------- เช็คว่าทำสิ่งนั้นได้ในเครื่องนี้ไหม (null = ได้) ---------- */
@@ -787,7 +787,7 @@ function settingsView(){
       row('shield','ความถี่ตรวจของ "ต่อเน็ตอัตโนมัติ"','ถี่ขึ้นหายหลุดเร็วขึ้น แต่ใช้ทรัพยากรมากขึ้นเล็กน้อย',ivSel)),
     h('div.note.info',null,'เมื่อมีฟีเจอร์เบื้องหลังเปิดอยู่ (ต่อเน็ตอัตโนมัติ, บันทึกคุณภาพเน็ต, โปรไฟล์ตามโปรแกรม) การกดปิดหน้าต่างจะย่อไปอยู่ที่ถาดระบบแทน คลิกขวาที่ไอคอนเพื่อเปิดหรือออกจากโปรแกรม'),
     h('h2',null,'ข้อมูลโปรแกรม'),h('div.list',null,
-      row('file','เวอร์ชัน','WiFi Booster Pro 4.3 (คอม)'+(P.portable==='1'?' · แบบพกพา เก็บข้อมูลในโฟลเดอร์ Data ข้างโปรแกรม':''),h('span.badge',null,'4.3')),
+      row('file','เวอร์ชัน','WiFi Booster Pro 4.3.1 (คอม)'+(P.portable==='1'?' · แบบพกพา เก็บข้อมูลในโฟลเดอร์ Data ข้างโปรแกรม':''),h("span.badge",null,"4.3.1")),
       row('file','โฟลเดอร์ไฟล์สำรอง','ค่า registry เดิมที่สำรองไว้ก่อนปรับแต่ง',btn('เปิด',()=>run('backupdir'),'small')))
   ];
 }
@@ -1052,7 +1052,7 @@ renderNav(); render(true); drawerHead();
 
 (function(){
   const P=window.__prefs||{}, day=String(Math.floor(Date.now()/864e5));
-  setTimeout(()=>run('ks_recover'),1500);
+  setTimeout(()=>run('ks_recover'),1500); setTimeout(()=>run('vpn_guifix'),4000);
   if(P['update.auto']!=='0'&&P['update.last']!==day){
     setTimeout(()=>{ P['update.last']=day; send({cmd:'pref',key:'update.last',val:day}); state.updSilent=true; run('upd_check'); },5000);
   }

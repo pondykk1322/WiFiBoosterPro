@@ -744,6 +744,27 @@ function Ks-Off([bool]$quiet) {
 }
 function Ks-Status { if (Ks-Active) { Emit 'KS' @('on', 'Kill switch ยังทำงานอยู่') } else { Emit 'KS' @('off', '') } }
 # เปิดแอปใหม่แล้วพบว่า Kill switch ค้าง (เช่นแอปดับตอนเปิดอยู่) และไม่มี OpenVPN ทำงานอยู่ ให้คืนเน็ตให้เอง
+function Vpn-GuiFix {
+    # OpenVPN GUI ที่ติดมากับตัวติดตั้งเปิดเองตอนเข้า Windows แล้วเด้ง "No readable connection profiles"
+    # โปรแกรมนี้ใช้ openvpn.exe โดยตรง ไม่ต้องใช้ GUI ถ้ายังไม่มีไฟล์ config ในโฟลเดอร์ของ GUI จึงปิดการเปิดอัตโนมัติให้
+    $n = 0
+    foreach ($d in @("$env:USERPROFILE\OpenVPN\config", "$env:ProgramFiles\OpenVPN\config")) {
+        if (Test-Path -LiteralPath $d) { $n += @(Get-ChildItem -LiteralPath $d -Recurse -Include *.ovpn,*.conf -ErrorAction SilentlyContinue).Count }
+    }
+    if ($n -gt 0) { Emit 'VPNGUI' @('keep', "$n"); return }
+    $fixed = 0
+    foreach ($k in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run', 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run')) {
+        try {
+            $it = Get-ItemProperty -LiteralPath $k -ErrorAction Stop
+            foreach ($pr in $it.PSObject.Properties) {
+                if ($pr.Name -notmatch '^PS') { if (("" + $pr.Value) -match 'openvpn-gui\.exe') { Remove-ItemProperty -LiteralPath $k -Name $pr.Name -ErrorAction SilentlyContinue; $fixed++ } }
+            }
+        } catch {}
+    }
+    try { Get-Process -Name 'openvpn-gui' -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue } catch {}
+    Emit 'VPNGUI' @('fixed', "$fixed")
+}
+
 function Ks-Recover {
     if (-not (Ks-Active)) { Emit 'KS' @('off', ''); return }
     $running = $false; try { $running = [bool](Get-Process -Name 'openvpn' -ErrorAction SilentlyContinue) } catch {}
@@ -2335,6 +2356,7 @@ try {
         'ks_off'    { Ks-Off $false }
         'ks_status' { Ks-Status }
         'ks_recover' { Ks-Recover }
+        'vpn_guifix' { Vpn-GuiFix }
         'vpn_dnsleak' { Vpn-DnsLeak }
         'vpn_env'   { Vpn-Env }
         'vpn_ping'  { Vpn-Ping $a1 }
