@@ -116,3 +116,7 @@ WiFi Booster Pro 3.2
   กู้เองด้วยมือ (PowerShell แบบ Administrator): Get-NetFirewallRule -Group WBP-KillSwitch | Remove-NetFirewallRule; Set-NetFirewallProfile -All -DefaultOutboundAction Allow
 - ตรวจ DNS รั่ว และตัวเลือก block-outside-dns
 - นำเข้า .ovpn ที่มีไฟล์ .crt/.key/.pem/.p12 แยก: เลือกไปพร้อมกัน โปรแกรมฝังรวมให้เป็นไฟล์เดียว
+
+
+สัญญาอนุญาต: MIT (ดูไฟล์ LICENSE)
+นโยบายการเซ็นโค้ด: ดู CODE_SIGNING_POLICY.md
