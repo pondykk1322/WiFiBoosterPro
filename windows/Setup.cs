@@ -14,10 +14,117 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("WiFi Booster Pro Setup")]
 [assembly: AssemblyProduct("WiFi Booster Pro")]
-[assembly: AssemblyVersion("4.3.2.0")]
+[assembly: AssemblyVersion("4.4.0.0")]
 
 namespace WiFiBoosterSetup
 {
+    // ข้อความสองภาษา (ไทย/English) ภาษาเริ่มต้นคือไทย เก็บภาษาที่เลือกไว้ใน prefs.txt ของโปรแกรม
+    static class L
+    {
+        public static bool En, Changed;
+        static readonly Dictionary<string, string> D = new Dictionary<string, string> {
+            { "(ไม่พบไฟล์ข้อตกลง)", "(license file not found)" },
+            { "ตัวติดตั้ง", "Setup" },
+            { "ถัดไป", "Next" },
+            { "ย้อนกลับ", "Back" },
+            { "ยกเลิก", "Cancel" },
+            { "ยินดีต้อนรับ", "Welcome" },
+            { "ข้อตกลง", "License" },
+            { "ตัวเลือก", "Options" },
+            { "ติดตั้ง", "Install" },
+            { "เสร็จสิ้น", "Finish" },
+            { "อัปเดต", "Update" },
+            { "อัปเดตเป็นเวอร์ชันใหม่", "Update to the new version" },
+            { "ตัวติดตั้งจะอัปเดตทับของเดิม ข้อมูลและการตั้งค่าของคุณยังอยู่", "The installer updates over the existing version. Your data and settings are kept" },
+            { "ปรับ DNS การ์ดเครือข่าย และเฝ้าเน็ต Wi-Fi / สาย LAN ให้เสถียรขึ้น", "Tune network adapters and DNS, and keep Wi-Fi / LAN stable" },
+            { "ปรับแต่งการ์ดเครือข่าย", "Tune network adapters" },
+            { "Wi-Fi และสาย LAN\nDNS, IPv4, ไดรเวอร์", "Wi-Fi and LAN\nDNS, IPv4, drivers" },
+            { "เฝ้าเน็ตอัตโนมัติ", "Auto connection watch" },
+            { "ต่อใหม่เองเมื่อหลุด\nดูคุณภาพย้อนหลัง", "Reconnects by itself\nQuality history" },
+            { "VPN ในตัว", "Built-in VPN" },
+            { "นำเข้า .ovpn หรือใช้\nVPN Gate ฟรี", "Import .ovpn or use\nfree VPN Gate" },
+            { "เครื่องมือวินิจฉัย", "Diagnostic tools" },
+            { "ตรวจระบบ วัดความเร็ว\nดูอุปกรณ์ในเครือข่าย", "System check, speed test\nDevices on the network" },
+            { "ใช้เวลาประมาณ 1 นาที บางขั้นตอนอาจมีหน้าต่างขอสิทธิ์ผู้ดูแลระบบ", "Takes about 1 minute. Some steps may show an administrator permission prompt" },
+            { "กด \"ถัดไป\" เพื่ออ่านข้อตกลงการใช้งาน", "Press \"Next\" to read the license agreement" },
+            { "ข้อตกลงการใช้งาน", "License agreement" },
+            { "กรุณาอ่านให้ครบ แล้วติ๊กยอมรับก่อนไปต่อ", "Please read it fully, then accept it to continue" },
+            { "ฉันได้อ่านและยอมรับข้อตกลงการใช้งาน", "I have read and accept the license agreement" },
+            { "ตัวเลือกการติดตั้ง", "Installation options" },
+            { "เลือกที่ติดตั้งและสิ่งที่ต้องการให้ติดตั้งไปด้วย", "Choose where to install and what to install with it" },
+            { "โฟลเดอร์ติดตั้ง", "Install folder" },
+            { "เลือก…", "Browse…" },
+            { "สร้างทางลัดบนเดสก์ท็อป", "Create a desktop shortcut" },
+            { "เปิดโปรแกรมได้เร็วขึ้น", "Open the app faster" },
+            { "สร้างทางลัดในเมนู Start", "Create a Start menu shortcut" },
+            { "ค้นหาโปรแกรมจากเมนู Start ได้", "Find the app from the Start menu" },
+            { "ติดตั้ง OpenVPN 2.7.10", "Install OpenVPN 2.7.10" },
+            { "ตรวจพบในเครื่องแล้ว ไม่จำเป็นต้องติดซ้ำ", "Already found on this PC, no need to install again" },
+            { "ใช้กับฟีเจอร์ VPN (มีหน้าต่างขออนุญาต)", "Used by the VPN features (a permission prompt will appear)" },
+            { "ใช้ได้เฉพาะ Windows 64-bit (x64)", "Available only on 64-bit Windows (x64)" },
+            { "ติดตั้ง Microsoft Edge WebView2", "Install Microsoft Edge WebView2" },
+            { "จำเป็น ไม่งั้นโปรแกรมเปิดไม่ได้ (ต้องต่อเน็ต)", "Required, otherwise the app cannot open (internet needed)" },
+            { "ใช้พื้นที่ประมาณ 40 MB (รวม OpenVPN และ WebView2 ถ้าเลือก)", "Uses about 40 MB (including OpenVPN and WebView2 if selected)" },
+            { "กำลังอัปเดต", "Updating" },
+            { "กำลังติดตั้ง", "Installing" },
+            { "โปรดรอสักครู่ อย่าปิดหน้าต่างนี้", "Please wait. Do not close this window" },
+            { "เตรียมการ…", "Preparing…" },
+            { "ติดตั้งเสร็จแล้ว", "Installation complete" },
+            { "WiFi Booster Pro พร้อมใช้งาน", "WiFi Booster Pro is ready to use" },
+            { "เปิดโปรแกรมตอนนี้", "Open the app now" },
+            { "ลองอีกครั้ง", "Try again" },
+            { "กำลังติดตั้ง…", "Installing…" },
+            { "ปิด", "Close" },
+            { "เลือกโฟลเดอร์ย่อย ไม่ใช่รากของไดรฟ์", "Choose a subfolder, not the root of a drive" },
+            { "ที่อยู่โฟลเดอร์ไม่ถูกต้อง", "The folder path is not valid" },
+            { "โปรแกรมกำลังเปิดอยู่ ต้องปิดก่อนติดตั้ง\nให้ปิดให้เลยหรือไม่", "The app is running and must be closed before installing.\nClose it for you?" },
+            { "กำลังติดตั้ง WebView2 (ต้องต่อเน็ต อาจมีหน้าต่างขออนุญาต)…", "Installing WebView2 (internet needed, a permission prompt may appear)…" },
+            { "ติดตั้ง WebView2 ไม่สำเร็จ (รหัส ", "WebView2 installation failed (code " },
+            { ")\nตรวจว่าต่อเน็ตอยู่ แล้วรันไฟล์ MicrosoftEdgeWebview2Setup.exe ในโฟลเดอร์โปรแกรมอีกครั้ง", ")\nMake sure you are online, then run MicrosoftEdgeWebview2Setup.exe in the app folder again" },
+            { "ไม่ได้ติดตั้ง WebView2 (ยกเลิกหรือไม่ได้รับสิทธิ์)\nโปรแกรมจะเปิดไม่ได้จนกว่าจะติดตั้ง", "WebView2 was not installed (cancelled or permission denied)\nThe app cannot open until it is installed" },
+            { "กำลังติดตั้ง OpenVPN (อาจมีหน้าต่างขออนุญาต)…", "Installing OpenVPN (a permission prompt may appear)…" },
+            { "เสร็จแล้ว", "Done" },
+            { "ติดตั้งไม่สำเร็จ", "Installation failed" },
+            { "อัปเดตเสร็จแล้ว", "Update complete" },
+            { "WiFi Booster Pro พร้อมใช้งาน\nถ้าอยากถอนการติดตั้ง ทำได้จาก Settings > Apps", "WiFi Booster Pro is ready to use\nTo uninstall, go to Settings > Apps" },
+            { "ยืนยัน", "Confirm" },
+            { "กำลังถอน", "Uninstalling" },
+            { "ถอนการติดตั้ง", "Uninstall" },
+            { "ลบ WiFi Booster Pro ออกจากเครื่องนี้", "Remove WiFi Booster Pro from this PC" },
+            { "ลบข้อมูลและการตั้งค่าด้วย", "Also delete data and settings" },
+            { "ธีม ประวัติเน็ต โปรไฟล์โปรแกรม โปรไฟล์ VPN", "Theme, network history, program profiles, VPN profiles" },
+            { "ค่าในระบบที่โปรแกรมเคยปรับไว้ (DNS, รีจิสทรี ฯลฯ) จะไม่ถูกย้อนกลับเอง", "System values the app changed (DNS, registry, etc.) are not reverted automatically" },
+            { "ควรกด \"ยกเลิกการปรับแต่งทั้งหมด\" ในโปรแกรมก่อนถอนการติดตั้ง", "Press \"Undo all tweaks\" in the app before uninstalling" },
+            { "กำลังถอนการติดตั้ง", "Uninstalling" },
+            { "โปรดรอสักครู่", "Please wait" },
+            { "ถอนการติดตั้งเสร็จแล้ว", "Uninstall complete" },
+            { "ขอบคุณที่ใช้ WiFi Booster Pro", "Thank you for using WiFi Booster Pro" },
+            { "กำลังถอน…", "Uninstalling…" },
+            { "ถอนไม่สำเร็จ", "Uninstall failed" },
+            { "กำลังคัดลอก ", "Copying " },
+            { "กำลังตั้งค่า…", "Configuring…" }
+        };
+        static string PrefFile() { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WiFiBoosterPro", "prefs.txt"); }
+        public static void Init()
+        {
+            try { foreach (string line in File.ReadAllLines(PrefFile(), Encoding.UTF8)) if (line.Trim() == "lang=en") En = true; } catch (Exception) { }
+        }
+        public static void Save()
+        {
+            if (!Changed) return;
+            try
+            {
+                string f = PrefFile(); Directory.CreateDirectory(Path.GetDirectoryName(f));
+                List<string> keep = new List<string>();
+                if (File.Exists(f)) foreach (string line in File.ReadAllLines(f, Encoding.UTF8)) if (!line.StartsWith("lang=")) keep.Add(line);
+                keep.Add("lang=" + (En ? "en" : "th"));
+                File.WriteAllLines(f, keep.ToArray(), new UTF8Encoding(false));
+            }
+            catch (Exception) { }
+        }
+        public static string T(string s) { string r; return (En && D.TryGetValue(s, out r)) ? r : s; }
+    }
+
     static class Program
     {
         internal const string App = "WiFiBoosterPro", Title = "WiFi Booster Pro", UninstKey = @"Software\Microsoft\Windows\CurrentVersion\Uninstall\WiFiBoosterPro";
@@ -25,6 +132,7 @@ namespace WiFiBoosterSetup
         [STAThread]
         static void Main(string[] args)
         {
+            L.Init();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
             bool un = false, update = false; int page = -1;
@@ -67,7 +175,7 @@ namespace WiFiBoosterSetup
                 using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream(name))
                 using (StreamReader r = new StreamReader(s, Encoding.UTF8)) return r.ReadToEnd().Replace("\r\n", "\n").Replace("\n", "\r\n");
             }
-            catch (Exception) { return "(ไม่พบไฟล์ข้อตกลง)"; }
+            catch (Exception) { return L.T("(ไม่พบไฟล์ข้อตกลง)"); }
         }
     }
 
@@ -333,7 +441,7 @@ namespace WiFiBoosterSetup
     // ---------- แถบด้านซ้าย ----------
     class Side : Control
     {
-        public string[] Steps; public int Index; public string Sub = "ตัวติดตั้ง"; float pulse; System.Windows.Forms.Timer t = new System.Windows.Forms.Timer();
+        public string[] Steps; public int Index; public string Sub = L.T("ตัวติดตั้ง"); float pulse; System.Windows.Forms.Timer t = new System.Windows.Forms.Timer();
         public Side()
         {
             SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
@@ -404,9 +512,9 @@ namespace WiFiBoosterSetup
             host = new Panel { Location = new Point(SideW, 0), Size = new Size(W - SideW, H - BarH), BackColor = Color.White };
             bar = new Panel { Location = new Point(SideW, H - BarH), Size = new Size(W - SideW, BarH), BackColor = Color.White };
             bar.Paint += delegate (object s, PaintEventArgs e) { using (Pen p = new Pen(UI.Line)) e.Graphics.DrawLine(p, 0, 0, bar.Width, 0); };
-            next = new RBtn("ถัดไป", true) { Size = new Size(136, 44), Location = new Point(bar.Width - 28 - 136, 17) };
-            back = new RBtn("ย้อนกลับ", false) { Size = new Size(116, 44), Location = new Point(bar.Width - 28 - 136 - 12 - 116, 17) };
-            cancel = new Label { Text = "ยกเลิก", AutoSize = true, ForeColor = UI.Muted, Cursor = Cursors.Hand, Location = new Point(30, 30), Font = UI.F(10f, false), TabStop = true };
+            next = new RBtn(L.T("ถัดไป"), true) { Size = new Size(136, 44), Location = new Point(bar.Width - 28 - 136, 17) };
+            back = new RBtn(L.T("ย้อนกลับ"), false) { Size = new Size(116, 44), Location = new Point(bar.Width - 28 - 136 - 12 - 116, 17) };
+            cancel = new Label { Text = L.T("ยกเลิก"), AutoSize = true, ForeColor = UI.Muted, Cursor = Cursors.Hand, Location = new Point(30, 30), Font = UI.F(10f, false), TabStop = true };
             cancel.MouseEnter += delegate { cancel.ForeColor = UI.Ink; cancel.Font = UI.F(10f, true); };
             cancel.MouseLeave += delegate { cancel.ForeColor = UI.Muted; cancel.Font = UI.F(10f, false); };
             cancel.Click += delegate { Close(); };
@@ -459,7 +567,7 @@ namespace WiFiBoosterSetup
         string path; bool update; bool installing, finished, failed; float shownPct; int targetPct; System.Windows.Forms.Timer pt = new System.Windows.Forms.Timer();
         bool hasWv, hasVpn, x64; int startPage;
 
-        public InstallForm(bool update, int previewPage) : base(new string[] { "ยินดีต้อนรับ", "ข้อตกลง", "ตัวเลือก", "ติดตั้ง", "เสร็จสิ้น" }, update ? "อัปเดต" : "ตัวติดตั้ง")
+        public InstallForm(bool update, int previewPage) : base(new string[] { L.T("ยินดีต้อนรับ"), L.T("ข้อตกลง"), L.T("ตัวเลือก"), L.T("ติดตั้ง"), L.T("เสร็จสิ้น") }, update ? L.T("อัปเดต") : L.T("ตัวติดตั้ง"))
         {
             this.update = update;
             string arch = (Environment.GetEnvironmentVariable("PROCESSOR_ARCHITEW6432") ?? Environment.GetEnvironmentVariable("PROCESSOR_ARCHITECTURE") ?? "").ToUpperInvariant();
@@ -489,30 +597,58 @@ namespace WiFiBoosterSetup
             };
         }
 
+        // สลับภาษา: สร้างหน้าทั้งหมดใหม่ด้วยข้อความภาษาใหม่ (ใช้ได้ก่อนเริ่มติดตั้งเท่านั้น)
+        void Relang()
+        {
+            if (installing) return;
+            string d = dir != null ? dir.Text : null;
+            bool a = tDesk.Checked, b = tStart.Checked, c = tVpn.Checked, w = tWv.Checked, g = tAgree.Checked;
+            foreach (Panel pg in pages) { host.Controls.Remove(pg); pg.Dispose(); }
+            pages.Clear();
+            BuildWelcome(); BuildLicense(); BuildOptions(); BuildInstall(); BuildDone();
+            if (d != null) dir.Text = d;
+            tDesk.Checked = a; tStart.Checked = b; tVpn.Checked = c; tWv.Checked = w; tAgree.Checked = g;
+            side.Steps = new string[] { L.T("ยินดีต้อนรับ"), L.T("ข้อตกลง"), L.T("ตัวเลือก"), L.T("ติดตั้ง"), L.T("เสร็จสิ้น") };
+            side.Sub = L.T(update ? "อัปเดต" : "ตัวติดตั้ง");
+            Text = Program.Title + " - " + side.Sub;
+            back.Text = L.T("ย้อนกลับ"); cancel.Text = L.T("ยกเลิก");
+            side.Invalidate();
+            Go(0, false);
+        }
+
         void BuildWelcome()
         {
             Panel p = NewPage();
-            Head(p, update ? "อัปเดตเป็นเวอร์ชันใหม่" : "ยินดีต้อนรับ", update ? "ตัวติดตั้งจะอัปเดตทับของเดิม ข้อมูลและการตั้งค่าของคุณยังอยู่" : "ปรับ DNS การ์ดเครือข่าย และเฝ้าเน็ต Wi-Fi / สาย LAN ให้เสถียรขึ้น");
-            Feat a = new Feat(0, "ปรับแต่งการ์ดเครือข่าย", "Wi-Fi และสาย LAN\nDNS, IPv4, ไดรเวอร์", UI.Blue, UI.Cyan);
-            Feat b = new Feat(1, "เฝ้าเน็ตอัตโนมัติ", "ต่อใหม่เองเมื่อหลุด\nดูคุณภาพย้อนหลัง", Color.FromArgb(124, 58, 237), Color.FromArgb(167, 139, 250));
-            Feat c = new Feat(2, "VPN ในตัว", "นำเข้า .ovpn หรือใช้\nVPN Gate ฟรี", UI.Ok, Color.FromArgb(52, 211, 153));
-            Feat d = new Feat(3, "เครื่องมือวินิจฉัย", "ตรวจระบบ วัดความเร็ว\nดูอุปกรณ์ในเครือข่าย", Color.FromArgb(245, 158, 11), Color.FromArgb(251, 191, 36));
+            Head(p, update ? L.T("อัปเดตเป็นเวอร์ชันใหม่") : L.T("ยินดีต้อนรับ"), update ? L.T("ตัวติดตั้งจะอัปเดตทับของเดิม ข้อมูลและการตั้งค่าของคุณยังอยู่") : L.T("ปรับ DNS การ์ดเครือข่าย และเฝ้าเน็ต Wi-Fi / สาย LAN ให้เสถียรขึ้น"));
+            Feat a = new Feat(0, L.T("ปรับแต่งการ์ดเครือข่าย"), L.T("Wi-Fi และสาย LAN\nDNS, IPv4, ไดรเวอร์"), UI.Blue, UI.Cyan);
+            Feat b = new Feat(1, L.T("เฝ้าเน็ตอัตโนมัติ"), L.T("ต่อใหม่เองเมื่อหลุด\nดูคุณภาพย้อนหลัง"), Color.FromArgb(124, 58, 237), Color.FromArgb(167, 139, 250));
+            Feat c = new Feat(2, L.T("VPN ในตัว"), L.T("นำเข้า .ovpn หรือใช้\nVPN Gate ฟรี"), UI.Ok, Color.FromArgb(52, 211, 153));
+            Feat d = new Feat(3, L.T("เครื่องมือวินิจฉัย"), L.T("ตรวจระบบ วัดความเร็ว\nดูอุปกรณ์ในเครือข่าย"), Color.FromArgb(245, 158, 11), Color.FromArgb(251, 191, 36));
             a.Location = new Point(32, 134); b.Location = new Point(264, 134); c.Location = new Point(32, 230); d.Location = new Point(264, 230);
             p.Controls.AddRange(new Control[] { a, b, c, d });
-            Lbl(p, "ใช้เวลาประมาณ 1 นาที บางขั้นตอนอาจมีหน้าต่างขอสิทธิ์ผู้ดูแลระบบ", 34, 340, 470, 22, 9.5f, false, UI.Muted);
-            Lbl(p, "กด \"ถัดไป\" เพื่ออ่านข้อตกลงการใช้งาน", 34, 366, 470, 22, 9.5f, false, UI.Muted);
+            Lbl(p, L.T("ใช้เวลาประมาณ 1 นาที บางขั้นตอนอาจมีหน้าต่างขอสิทธิ์ผู้ดูแลระบบ"), 34, 340, 470, 22, 9.5f, false, UI.Muted);
+            Lbl(p, L.T("กด \"ถัดไป\" เพื่ออ่านข้อตกลงการใช้งาน"), 34, 366, 470, 22, 9.5f, false, UI.Muted);
+            // เลือกภาษา (ไทย / English) มุมบนขวาของหน้าแรก
+            Label lth = new Label { Text = "ไทย", AutoSize = false, Size = new Size(44, 24), TextAlign = ContentAlignment.MiddleRight, Cursor = Cursors.Hand, BackColor = Color.Transparent, TabStop = false, Location = new Point(p.Width - 140, 6) };
+            Label sep = new Label { Text = "|", AutoSize = false, Size = new Size(12, 24), TextAlign = ContentAlignment.MiddleCenter, ForeColor = UI.Line, BackColor = Color.Transparent, Location = new Point(p.Width - 94, 6) };
+            Label len = new Label { Text = "English", AutoSize = false, Size = new Size(64, 24), TextAlign = ContentAlignment.MiddleLeft, Cursor = Cursors.Hand, BackColor = Color.Transparent, TabStop = false, Location = new Point(p.Width - 80, 6) };
+            lth.Font = UI.F(9.5f, !L.En); lth.ForeColor = L.En ? UI.Muted : UI.Blue;
+            len.Font = UI.F(9.5f, L.En); len.ForeColor = L.En ? UI.Blue : UI.Muted;
+            lth.Click += delegate { if (L.En) { L.En = false; L.Changed = true; Relang(); } };
+            len.Click += delegate { if (!L.En) { L.En = true; L.Changed = true; Relang(); } };
+            p.Controls.AddRange(new Control[] { lth, sep, len }); lth.BringToFront(); sep.BringToFront(); len.BringToFront();
         }
 
         void BuildLicense()
         {
             Panel p = NewPage();
-            Head(p, "ข้อตกลงการใช้งาน", "กรุณาอ่านให้ครบ แล้วติ๊กยอมรับก่อนไปต่อ");
+            Head(p, L.T("ข้อตกลงการใช้งาน"), L.T("กรุณาอ่านให้ครบ แล้วติ๊กยอมรับก่อนไปต่อ"));
             Panel box = new Panel { Location = new Point(32, 118), Size = new Size(476, 262), BackColor = Color.White };
             box.Paint += delegate (object s, PaintEventArgs e) { UI.Quality(e.Graphics); using (GraphicsPath gp = UI.RR(new RectangleF(0.5f, 0.5f, box.Width - 2, box.Height - 2), 12)) { using (Pen pn = new Pen(UI.Line, 1.2f)) e.Graphics.DrawPath(pn, gp); } };
-            TextBox tb = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.None, BackColor = Color.White, ForeColor = UI.Ink, Font = UI.F(9.5f, false), Location = new Point(14, 12), Size = new Size(450, 238), Text = Program.ReadResource("license.txt"), TabStop = false };
+            TextBox tb = new TextBox { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, BorderStyle = BorderStyle.None, BackColor = Color.White, ForeColor = UI.Ink, Font = UI.F(9.5f, false), Location = new Point(14, 12), Size = new Size(450, 238), Text = Program.ReadResource(L.En ? "license-en.txt" : "license.txt"), TabStop = false };
             box.Controls.Add(tb); p.Controls.Add(box);
             tb.Select(0, 0);
-            tAgree = new Toggle("ฉันได้อ่านและยอมรับข้อตกลงการใช้งาน", "", false) { Location = new Point(32, 398), Size = new Size(476, 40) };
+            tAgree = new Toggle(L.T("ฉันได้อ่านและยอมรับข้อตกลงการใช้งาน"), "", false) { Location = new Point(32, 398), Size = new Size(476, 40) };
             tAgree.CheckedChanged += delegate { next.Enabled = cur != 1 || tAgree.Checked; };
             p.Controls.Add(tAgree);
         }
@@ -520,41 +656,41 @@ namespace WiFiBoosterSetup
         void BuildOptions()
         {
             Panel p = NewPage();
-            Head(p, "ตัวเลือกการติดตั้ง", "เลือกที่ติดตั้งและสิ่งที่ต้องการให้ติดตั้งไปด้วย");
-            Lbl(p, "โฟลเดอร์ติดตั้ง", 34, 118, 300, 22, 9.5f, true, UI.Ink);
+            Head(p, L.T("ตัวเลือกการติดตั้ง"), L.T("เลือกที่ติดตั้งและสิ่งที่ต้องการให้ติดตั้งไปด้วย"));
+            Lbl(p, L.T("โฟลเดอร์ติดตั้ง"), 34, 118, 300, 22, 9.5f, true, UI.Ink);
             Panel fb = new Panel { Location = new Point(32, 144), Size = new Size(366, 40), BackColor = Color.White };
             fb.Paint += delegate (object s, PaintEventArgs e) { UI.Quality(e.Graphics); using (GraphicsPath gp = UI.RR(new RectangleF(0.5f, 0.5f, fb.Width - 2, fb.Height - 2), 10)) using (Pen pn = new Pen(UI.Line, 1.2f)) e.Graphics.DrawPath(pn, gp); };
             dir = new TextBox { BorderStyle = BorderStyle.None, Location = new Point(12, 10), Width = 342, Font = UI.F(9.5f, false), Text = Program.DefaultDir(), BackColor = Color.White, ForeColor = UI.Ink };
             fb.Controls.Add(dir); p.Controls.Add(fb);
-            RBtn br = new RBtn("เลือก…", false) { Size = new Size(98, 44), Location = new Point(410, 142) };
+            RBtn br = new RBtn(L.T("เลือก…"), false) { Size = new Size(98, 44), Location = new Point(410, 142) };
             br.Click += delegate { using (FolderBrowserDialog d = new FolderBrowserDialog()) { if (d.ShowDialog() == DialogResult.OK) dir.Text = Path.Combine(d.SelectedPath, Program.App); } };
             p.Controls.Add(br);
-            tDesk = new Toggle("สร้างทางลัดบนเดสก์ท็อป", "เปิดโปรแกรมได้เร็วขึ้น", true) { Location = new Point(32, 208) };
-            tStart = new Toggle("สร้างทางลัดในเมนู Start", "ค้นหาโปรแกรมจากเมนู Start ได้", true) { Location = new Point(32, 266) };
-            tVpn = new Toggle("ติดตั้ง OpenVPN 2.7.10", hasVpn ? "ตรวจพบในเครื่องแล้ว ไม่จำเป็นต้องติดซ้ำ" : (x64 ? "ใช้กับฟีเจอร์ VPN (มีหน้าต่างขออนุญาต)" : "ใช้ได้เฉพาะ Windows 64-bit (x64)"), !hasVpn && x64) { Location = new Point(32, 324), Enabled = x64 };
-            tWv = new Toggle("ติดตั้ง Microsoft Edge WebView2", hasWv ? "ตรวจพบในเครื่องแล้ว ไม่จำเป็นต้องติดซ้ำ" : "จำเป็น ไม่งั้นโปรแกรมเปิดไม่ได้ (ต้องต่อเน็ต)", !hasWv) { Location = new Point(32, 382) };
+            tDesk = new Toggle(L.T("สร้างทางลัดบนเดสก์ท็อป"), L.T("เปิดโปรแกรมได้เร็วขึ้น"), true) { Location = new Point(32, 208) };
+            tStart = new Toggle(L.T("สร้างทางลัดในเมนู Start"), L.T("ค้นหาโปรแกรมจากเมนู Start ได้"), true) { Location = new Point(32, 266) };
+            tVpn = new Toggle(L.T("ติดตั้ง OpenVPN 2.7.10"), hasVpn ? L.T("ตรวจพบในเครื่องแล้ว ไม่จำเป็นต้องติดซ้ำ") : (x64 ? L.T("ใช้กับฟีเจอร์ VPN (มีหน้าต่างขออนุญาต)") : L.T("ใช้ได้เฉพาะ Windows 64-bit (x64)")), !hasVpn && x64) { Location = new Point(32, 324), Enabled = x64 };
+            tWv = new Toggle(L.T("ติดตั้ง Microsoft Edge WebView2"), hasWv ? L.T("ตรวจพบในเครื่องแล้ว ไม่จำเป็นต้องติดซ้ำ") : L.T("จำเป็น ไม่งั้นโปรแกรมเปิดไม่ได้ (ต้องต่อเน็ต)"), !hasWv) { Location = new Point(32, 382) };
             p.Controls.AddRange(new Control[] { tDesk, tStart, tVpn, tWv });
-            optNote = Lbl(p, "ใช้พื้นที่ประมาณ 40 MB (รวม OpenVPN และ WebView2 ถ้าเลือก)", 34, 440, 470, 22, 9f, false, UI.Muted);
+            optNote = Lbl(p, L.T("ใช้พื้นที่ประมาณ 40 MB (รวม OpenVPN และ WebView2 ถ้าเลือก)"), 34, 440, 470, 22, 9f, false, UI.Muted);
         }
 
         void BuildInstall()
         {
             Panel p = NewPage();
-            Head(p, update ? "กำลังอัปเดต" : "กำลังติดตั้ง", "โปรดรอสักครู่ อย่าปิดหน้าต่างนี้");
+            Head(p, update ? L.T("กำลังอัปเดต") : L.T("กำลังติดตั้ง"), L.T("โปรดรอสักครู่ อย่าปิดหน้าต่างนี้"));
             pct = Lbl(p, "0%", 0, 130, p.Width, 120, 44f, true, UI.Ink); pct.TextAlign = ContentAlignment.MiddleCenter;
             bar2 = new FBar { Location = new Point(32, 262), Size = new Size(476, 14) }; p.Controls.Add(bar2);
-            status = Lbl(p, "เตรียมการ…", 32, 292, 476, 26, 10f, false, UI.Muted); status.TextAlign = ContentAlignment.MiddleCenter;
+            status = Lbl(p, L.T("เตรียมการ…"), 32, 292, 476, 26, 10f, false, UI.Muted); status.TextAlign = ContentAlignment.MiddleCenter;
         }
 
         void BuildDone()
         {
             Panel p = NewPage();
             chk = new CheckAnim { Location = new Point((p.Width - 120) / 2, 64) }; p.Controls.Add(chk);
-            doneTitle = Lbl(p, "ติดตั้งเสร็จแล้ว", 0, 194, p.Width, 56, 22f, true, UI.Ink); doneTitle.TextAlign = ContentAlignment.MiddleCenter;
-            doneSub = Lbl(p, "WiFi Booster Pro พร้อมใช้งาน", 20, 248, p.Width - 40, 52, 10.5f, false, UI.Muted); doneSub.TextAlign = ContentAlignment.TopCenter;
-            tRun = new Toggle("เปิดโปรแกรมตอนนี้", "", true) { Location = new Point(150, 330), Size = new Size(260, 40) };
+            doneTitle = Lbl(p, L.T("ติดตั้งเสร็จแล้ว"), 0, 194, p.Width, 56, 22f, true, UI.Ink); doneTitle.TextAlign = ContentAlignment.MiddleCenter;
+            doneSub = Lbl(p, L.T("WiFi Booster Pro พร้อมใช้งาน"), 20, 248, p.Width - 40, 52, 10.5f, false, UI.Muted); doneSub.TextAlign = ContentAlignment.TopCenter;
+            tRun = new Toggle(L.T("เปิดโปรแกรมตอนนี้"), "", true) { Location = new Point(150, 330), Size = new Size(260, 40) };
             p.Controls.Add(tRun);
-            retry = new RBtn("ลองอีกครั้ง", true) { Size = new Size(160, 44), Location = new Point((p.Width - 160) / 2, 330), Visible = false };
+            retry = new RBtn(L.T("ลองอีกครั้ง"), true) { Size = new Size(160, 44), Location = new Point((p.Width - 160) / 2, 330), Visible = false };
             retry.Click += delegate { failed = false; Go(2, true); };
             p.Controls.Add(retry);
         }
@@ -571,11 +707,11 @@ namespace WiFiBoosterSetup
         {
             back.Visible = i == 1 || i == 2;
             cancel.Visible = i < 3;
-            if (i == 0) { next.Text = "ถัดไป"; next.Enabled = true; }
-            if (i == 1) { next.Text = "ถัดไป"; next.Enabled = tAgree.Checked; }
-            if (i == 2) { next.Text = "ติดตั้ง"; next.Enabled = true; }
-            if (i == 3) { next.Text = "กำลังติดตั้ง…"; next.Enabled = false; back.Visible = false; }
-            if (i == 4) { next.Text = failed ? "ปิด" : "เสร็จสิ้น"; next.Enabled = true; }
+            if (i == 0) { next.Text = L.T("ถัดไป"); next.Enabled = true; }
+            if (i == 1) { next.Text = L.T("ถัดไป"); next.Enabled = tAgree.Checked; }
+            if (i == 2) { next.Text = L.T("ติดตั้ง"); next.Enabled = true; }
+            if (i == 3) { next.Text = L.T("กำลังติดตั้ง…"); next.Enabled = false; back.Visible = false; }
+            if (i == 4) { next.Text = failed ? L.T("ปิด") : L.T("เสร็จสิ้น"); next.Enabled = true; }
         }
 
         bool ValidateDir()
@@ -583,10 +719,10 @@ namespace WiFiBoosterSetup
             try
             {
                 path = Path.GetFullPath(dir.Text.Trim());
-                if (path.Length < 6 || path == Path.GetPathRoot(path)) { MessageBox.Show("เลือกโฟลเดอร์ย่อย ไม่ใช่รากของไดรฟ์", Program.Title); return false; }
+                if (path.Length < 6 || path == Path.GetPathRoot(path)) { MessageBox.Show(L.T("เลือกโฟลเดอร์ย่อย ไม่ใช่รากของไดรฟ์"), Program.Title); return false; }
                 return true;
             }
-            catch (Exception) { MessageBox.Show("ที่อยู่โฟลเดอร์ไม่ถูกต้อง", Program.Title); return false; }
+            catch (Exception) { MessageBox.Show(L.T("ที่อยู่โฟลเดอร์ไม่ถูกต้อง"), Program.Title); return false; }
         }
 
         void StartInstall()
@@ -595,7 +731,7 @@ namespace WiFiBoosterSetup
             foreach (Process p in Process.GetProcessesByName("openvpn")) { try { if (p.MainModule.FileName.StartsWith(path, StringComparison.OrdinalIgnoreCase)) p.Kill(); } catch (Exception) { } }
             foreach (Process p in Process.GetProcessesByName(Program.App))
             {
-                if (!update && MessageBox.Show("โปรแกรมกำลังเปิดอยู่ ต้องปิดก่อนติดตั้ง\nให้ปิดให้เลยหรือไม่", Program.Title, MessageBoxButtons.YesNo) != DialogResult.Yes) { Go(2, true); return; }
+                if (!update && MessageBox.Show(L.T("โปรแกรมกำลังเปิดอยู่ ต้องปิดก่อนติดตั้ง\nให้ปิดให้เลยหรือไม่"), Program.Title, MessageBoxButtons.YesNo) != DialogResult.Yes) { Go(2, true); return; }
                 try { p.Kill(); p.WaitForExit(4000); } catch (Exception) { }
             }
             installing = true; failed = false; targetPct = 0; shownPct = 0;
@@ -637,11 +773,11 @@ namespace WiFiBoosterSetup
                     if (!dest.StartsWith(root, StringComparison.OrdinalIgnoreCase)) continue; // กันไฟล์ที่พยายามออกนอกโฟลเดอร์
                     if (e.FullName.EndsWith("/")) { Directory.CreateDirectory(dest); continue; }
                     Directory.CreateDirectory(Path.GetDirectoryName(dest));
-                    Set("กำลังคัดลอก " + e.Name, 4 + 76 * n / total);
+                    Set(L.T("กำลังคัดลอก ") + e.Name, 4 + 76 * n / total);
                     e.ExtractToFile(dest, true);
                 }
             }
-            Set("กำลังตั้งค่า…", 82);
+            Set(L.T("กำลังตั้งค่า…"), 82); L.Save();
             string exe = Path.Combine(path, Program.App + ".exe"), un = Path.Combine(path, "Uninstall.exe");
             // ตัวถอนอาจกำลังทำงานอยู่ (ติดตั้งทับ) จึงข้ามถ้าเขียนทับไม่ได้ ไม่ให้การติดตั้งล้มเพราะเรื่องนี้
             if (!string.Equals(Path.GetFullPath(Application.ExecutablePath), Path.GetFullPath(un), StringComparison.OrdinalIgnoreCase))
@@ -665,7 +801,7 @@ namespace WiFiBoosterSetup
             string wvx = Path.Combine(path, "MicrosoftEdgeWebview2Setup.exe");
             if (wv && File.Exists(wvx))
             {
-                Set("กำลังติดตั้ง WebView2 (ต้องต่อเน็ต อาจมีหน้าต่างขออนุญาต)…", 86);
+                Set(L.T("กำลังติดตั้ง WebView2 (ต้องต่อเน็ต อาจมีหน้าต่างขออนุญาต)…"), 86);
                 ProcessStartInfo wi = new ProcessStartInfo(wvx, "/silent /install");
                 wi.UseShellExecute = true; wi.Verb = "runas";
                 try
@@ -673,14 +809,14 @@ namespace WiFiBoosterSetup
                     using (Process pr = Process.Start(wi))
                     {
                         pr.WaitForExit();
-                        if (pr.ExitCode != 0 && !HasWebView2()) Ui(delegate { MessageBox.Show("ติดตั้ง WebView2 ไม่สำเร็จ (รหัส " + pr.ExitCode + ")\nตรวจว่าต่อเน็ตอยู่ แล้วรันไฟล์ MicrosoftEdgeWebview2Setup.exe ในโฟลเดอร์โปรแกรมอีกครั้ง", Program.Title); });
+                        if (pr.ExitCode != 0 && !HasWebView2()) Ui(delegate { MessageBox.Show(L.T("ติดตั้ง WebView2 ไม่สำเร็จ (รหัส ") + pr.ExitCode + L.T(")\nตรวจว่าต่อเน็ตอยู่ แล้วรันไฟล์ MicrosoftEdgeWebview2Setup.exe ในโฟลเดอร์โปรแกรมอีกครั้ง"), Program.Title); });
                     }
                 }
-                catch (Exception) { Ui(delegate { MessageBox.Show("ไม่ได้ติดตั้ง WebView2 (ยกเลิกหรือไม่ได้รับสิทธิ์)\nโปรแกรมจะเปิดไม่ได้จนกว่าจะติดตั้ง", Program.Title); }); }
+                catch (Exception) { Ui(delegate { MessageBox.Show(L.T("ไม่ได้ติดตั้ง WebView2 (ยกเลิกหรือไม่ได้รับสิทธิ์)\nโปรแกรมจะเปิดไม่ได้จนกว่าจะติดตั้ง"), Program.Title); }); }
             }
             if (vpn)
             {
-                Set("กำลังติดตั้ง OpenVPN (อาจมีหน้าต่างขออนุญาต)…", 94);
+                Set(L.T("กำลังติดตั้ง OpenVPN (อาจมีหน้าต่างขออนุญาต)…"), 94);
                 string msi = Path.Combine(path, "OpenVPN-amd64.msi");
                 if (File.Exists(msi))
                 {
@@ -689,7 +825,7 @@ namespace WiFiBoosterSetup
                     try { using (Process pr = Process.Start(mi)) pr.WaitForExit(); } catch (Exception) { }
                 }
             }
-            Set("เสร็จแล้ว", 100);
+            Set(L.T("เสร็จแล้ว"), 100);
             Thread.Sleep(500);
         }
 
@@ -697,8 +833,8 @@ namespace WiFiBoosterSetup
         {
             installing = false; finished = true; failed = err != null;
             chk.Bad = failed;
-            doneTitle.Text = failed ? "ติดตั้งไม่สำเร็จ" : (update ? "อัปเดตเสร็จแล้ว" : "ติดตั้งเสร็จแล้ว");
-            doneSub.Text = failed ? err : "WiFi Booster Pro พร้อมใช้งาน\nถ้าอยากถอนการติดตั้ง ทำได้จาก Settings > Apps";
+            doneTitle.Text = failed ? L.T("ติดตั้งไม่สำเร็จ") : (update ? L.T("อัปเดตเสร็จแล้ว") : L.T("ติดตั้งเสร็จแล้ว"));
+            doneSub.Text = failed ? err : L.T("WiFi Booster Pro พร้อมใช้งาน\nถ้าอยากถอนการติดตั้ง ทำได้จาก Settings > Apps");
             tRun.Visible = !failed; retry.Visible = failed;
             Go(4, true); chk.Play();
             if (update && !failed)
@@ -718,21 +854,21 @@ namespace WiFiBoosterSetup
     class UninstallForm : Wizard
     {
         Toggle tData; Label title, sub; CheckAnim chk; FBar bar2; bool busy;
-        public UninstallForm(int previewPage) : base(new string[] { "ยืนยัน", "กำลังถอน", "เสร็จสิ้น" }, "ถอนการติดตั้ง")
+        public UninstallForm(int previewPage) : base(new string[] { L.T("ยืนยัน"), L.T("กำลังถอน"), L.T("เสร็จสิ้น") }, L.T("ถอนการติดตั้ง"))
         {
             Panel p0 = NewPage();
-            Head(p0, "ถอนการติดตั้ง", "ลบ WiFi Booster Pro ออกจากเครื่องนี้");
-            tData = new Toggle("ลบข้อมูลและการตั้งค่าด้วย", "ธีม ประวัติเน็ต โปรไฟล์โปรแกรม โปรไฟล์ VPN", false) { Location = new Point(32, 132) };
+            Head(p0, L.T("ถอนการติดตั้ง"), L.T("ลบ WiFi Booster Pro ออกจากเครื่องนี้"));
+            tData = new Toggle(L.T("ลบข้อมูลและการตั้งค่าด้วย"), L.T("ธีม ประวัติเน็ต โปรไฟล์โปรแกรม โปรไฟล์ VPN"), false) { Location = new Point(32, 132) };
             p0.Controls.Add(tData);
-            Lbl(p0, "ค่าในระบบที่โปรแกรมเคยปรับไว้ (DNS, รีจิสทรี ฯลฯ) จะไม่ถูกย้อนกลับเอง", 34, 214, 470, 22, 9.5f, false, UI.Muted);
-            Lbl(p0, "ควรกด \"ยกเลิกการปรับแต่งทั้งหมด\" ในโปรแกรมก่อนถอนการติดตั้ง", 34, 240, 470, 22, 9.5f, false, UI.Muted);
+            Lbl(p0, L.T("ค่าในระบบที่โปรแกรมเคยปรับไว้ (DNS, รีจิสทรี ฯลฯ) จะไม่ถูกย้อนกลับเอง"), 34, 214, 470, 22, 9.5f, false, UI.Muted);
+            Lbl(p0, L.T("ควรกด \"ยกเลิกการปรับแต่งทั้งหมด\" ในโปรแกรมก่อนถอนการติดตั้ง"), 34, 240, 470, 22, 9.5f, false, UI.Muted);
             Panel p1 = NewPage();
-            Head(p1, "กำลังถอนการติดตั้ง", "โปรดรอสักครู่");
+            Head(p1, L.T("กำลังถอนการติดตั้ง"), L.T("โปรดรอสักครู่"));
             bar2 = new FBar { Location = new Point(32, 220), Size = new Size(476, 14) }; p1.Controls.Add(bar2);
             Panel p2 = NewPage();
             chk = new CheckAnim { Location = new Point((p2.Width - 120) / 2, 96) }; p2.Controls.Add(chk);
-            title = Lbl(p2, "ถอนการติดตั้งเสร็จแล้ว", 0, 226, p2.Width, 56, 22f, true, UI.Ink); title.TextAlign = ContentAlignment.MiddleCenter;
-            sub = Lbl(p2, "ขอบคุณที่ใช้ WiFi Booster Pro", 20, 280, p2.Width - 40, 52, 10.5f, false, UI.Muted); sub.TextAlign = ContentAlignment.TopCenter;
+            title = Lbl(p2, L.T("ถอนการติดตั้งเสร็จแล้ว"), 0, 226, p2.Width, 56, 22f, true, UI.Ink); title.TextAlign = ContentAlignment.MiddleCenter;
+            sub = Lbl(p2, L.T("ขอบคุณที่ใช้ WiFi Booster Pro"), 20, 280, p2.Width - 40, 52, 10.5f, false, UI.Muted); sub.TextAlign = ContentAlignment.TopCenter;
             back.Visible = false;
             next.Click += delegate
             {
@@ -744,9 +880,9 @@ namespace WiFiBoosterSetup
         protected override void OnPage(int i)
         {
             back.Visible = false; cancel.Visible = i == 0;
-            if (i == 0) { next.Text = "ถอนการติดตั้ง"; next.Enabled = true; }
-            if (i == 1) { next.Text = "กำลังถอน…"; next.Enabled = false; }
-            if (i == 2) { next.Text = "ปิด"; next.Enabled = true; }
+            if (i == 0) { next.Text = L.T("ถอนการติดตั้ง"); next.Enabled = true; }
+            if (i == 1) { next.Text = L.T("กำลังถอน…"); next.Enabled = false; }
+            if (i == 2) { next.Text = L.T("ปิด"); next.Enabled = true; }
         }
         protected override void OnFormClosing(FormClosingEventArgs e) { if (busy) { e.Cancel = true; return; } base.OnFormClosing(e); }
 
@@ -761,8 +897,8 @@ namespace WiFiBoosterSetup
                 Ui(delegate
                 {
                     busy = false; chk.Bad = err != null;
-                    title.Text = err == null ? "ถอนการติดตั้งเสร็จแล้ว" : "ถอนไม่สำเร็จ";
-                    sub.Text = err == null ? "ขอบคุณที่ใช้ WiFi Booster Pro" : err;
+                    title.Text = err == null ? L.T("ถอนการติดตั้งเสร็จแล้ว") : L.T("ถอนไม่สำเร็จ");
+                    sub.Text = err == null ? L.T("ขอบคุณที่ใช้ WiFi Booster Pro") : err;
                     Go(2, true); chk.Play();
                 });
             });

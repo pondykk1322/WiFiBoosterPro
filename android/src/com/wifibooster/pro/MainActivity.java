@@ -122,6 +122,9 @@ public class MainActivity extends Activity {
 
     private class Bridge {
         @JavascriptInterface
+        public String lang() { return Dns.prefs(MainActivity.this).getString("lang", ""); }
+
+        @JavascriptInterface
         public String theme() { return Dns.prefs(MainActivity.this).getString("theme", ""); }
 
         @JavascriptInterface
@@ -162,6 +165,7 @@ public class MainActivity extends Activity {
         else if (cmd.equals("caps")) sendCaps();
         else if (cmd.equals("usage")) sendUsage(((Number) arg).intValue());
         else if (cmd.equals("sched")) saveSched((JSONObject) arg);
+        else if (cmd.equals("lang")) Dns.prefs(this).edit().putString("lang", "en".equals(String.valueOf(arg)) ? "en" : "th").apply();
         else if (cmd.equals("pref")) Dns.prefs(this).edit().putString("theme", String.valueOf(arg)).apply();
         else if (cmd.equals("copy")) {
             ((ClipboardManager) getSystemService(CLIPBOARD_SERVICE)).setPrimaryClip(ClipData.newPlainText("dns", String.valueOf(arg)));

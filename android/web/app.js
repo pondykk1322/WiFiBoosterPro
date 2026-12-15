@@ -1,4 +1,5 @@
 const native = window.Native;
+window.__afterLang=l=>{ try{ native&&native.post(JSON.stringify({cmd:'lang',arg:l})); }catch(e){} };
 const call = (cmd,arg) => native && native.post(JSON.stringify({cmd,arg:arg===undefined?'':arg}));
 const state = {tab:'boost', seg:'signal', vpn:{direct:false,active:-1,blocking:false,queries:0,sdk:0}, net:null, scan:null, apps:null, extras:null,
   caps:null, usage:null, range:7, blocked:new Set(), filter:'', result:'', testing:false, finding:false, live:false, samples:[]};
@@ -88,7 +89,9 @@ function capsView(){
 function themeView(){
   const cur=currentTheme(), mk=(v,t)=>h('button'+(cur===v?'.on':''),{onclick:()=>{setTheme(v);call('pref',v);render()}},t);
   return [h('h2',null,'หน้าตา'),h('div.list',null,h('div.row',null,h('span.ico',null,icon(cur==='light'?'sun':'moon')),h('span.grow',null,h('b',null,'ธีม')),
-    h('div.seg.two',null,mk('light','สว่าง'),mk('dark','มืด'))))];
+    h('div.seg.two',null,mk('light','สว่าง'),mk('dark','มืด'))),
+    h('div.row',null,h('span.ico',null,icon('globe')),h('span.grow',null,h('b',null,'ภาษา / Language')),
+      h('div.seg.two',null,...[['th','ไทย'],['en','English']].map(o=>h('button'+((window.I18N?I18N.lang:'th')===o[0]?'.on':''),{onclick:()=>{ if(window.I18N){ I18N.set(o[0]); render(); renderNav&&renderNav(); } }},o[1])))))];
 }
 const BRANDS={
   realme:['Realme / Oppo / OnePlus (ColorOS)',['เปิดตัวเลือกนักพัฒนา แล้วเปิด "การแก้ไขข้อบกพร่อง USB"','เลื่อนลงหา "ปิดการตรวจสอบสิทธิ์" (Disable permission monitoring) แล้วเปิดสวิตช์ ถ้าไม่ปิด คำสั่งปลดสิทธิ์จะขึ้น SecurityException','ต่อสาย เลือกโหมดถ่ายโอนไฟล์ แล้วกดอนุญาตบนหน้าจอเมื่อถามคีย์ RSA','รัน GRANT-PERMISSION.bat'],'ตั้งเวลา: ตั้งแอปนี้เป็น "อนุญาตเริ่มอัตโนมัติ" และแบตเตอรี่ "ไม่จำกัด"'],

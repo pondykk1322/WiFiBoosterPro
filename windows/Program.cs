@@ -16,10 +16,31 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: AssemblyTitle("WiFi Booster Pro")]
 [assembly: AssemblyProduct("WiFi Booster Pro")]
-[assembly: AssemblyVersion("4.3.2.0")]
+[assembly: AssemblyVersion("4.4.0.0")]
 
 namespace WiFiBooster
 {
+    // ข้อความ UI ฝั่ง C# (กล่องโต้ตอบ/ถาดระบบ) สองภาษา ภาษาเริ่มต้นคือไทย
+    static class L
+    {
+        public static bool En;
+        static readonly Dictionary<string, string> D = new Dictionary<string, string> {
+            { "โปรแกรมต้องใช้สิทธิ์ผู้ดูแลระบบ (Administrator) จึงจะปรับค่าเครือข่ายได้", "The app needs Administrator rights to change network settings" },
+            { "เปิดหน้าต่าง", "Open window" },
+            { "ออกจากโปรแกรม", "Quit" },
+            { "ยังทำงานอยู่เบื้องหลัง คลิกขวาที่ไอคอนเพื่อเปิดหรือออก", "Still running in the background. Right-click the icon to open or quit" },
+            { "กำลังทำงานอยู่ ต้องการปิดโปรแกรมใช่หรือไม่?", "The app is busy. Close it anyway?" },
+            { "เปิดหน้าจอโปรแกรมไม่ได้\n\n", "The app screen could not be opened\n\n" },
+            { "\n\nลองปิดโปรแกรมนี้ที่ค้างอยู่ใน Task Manager (WiFi Booster Pro และ msedgewebview2) แล้วเปิดใหม่\nหรือติดตั้ง Microsoft Edge WebView2 Runtime (ตัวติดตั้ง Setup.exe มีให้ในตัว)", "\n\nTry closing any stuck copy in Task Manager (WiFi Booster Pro and msedgewebview2), then reopen it\nor install Microsoft Edge WebView2 Runtime (the Setup.exe installer includes it)" },
+            { "\n\nสร้างไฟล์รายงานไว้ให้แล้ว ส่งไฟล์นี้มาได้เลย:\n", "\n\nA report file was created for you. Please send this file:\n" }
+        };
+        public static void Init()
+        {
+            try { foreach (string line in File.ReadAllLines(Path.Combine(MainForm.DataDir(), "prefs.txt"), Encoding.UTF8)) if (line.Trim() == "lang=en") En = true; } catch (Exception) { }
+        }
+        public static string T(string s) { string r; return (En && D.TryGetValue(s, out r)) ? r : s; }
+    }
+
     static class Program
     {
         [DllImport("user32.dll")] static extern bool SetProcessDPIAware();
@@ -27,6 +48,7 @@ namespace WiFiBooster
         [STAThread]
         static void Main(string[] args)
         {
+            L.Init();
             SetProcessDPIAware();
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
@@ -40,7 +62,7 @@ namespace WiFiBooster
                     p.UseShellExecute = true;
                     Process.Start(p);
                 }
-                catch (Exception) { MessageBox.Show("โปรแกรมต้องใช้สิทธิ์ผู้ดูแลระบบ (Administrator) จึงจะปรับค่าเครือข่ายได้", "WiFi Booster Pro"); }
+                catch (Exception) { MessageBox.Show(L.T("โปรแกรมต้องใช้สิทธิ์ผู้ดูแลระบบ (Administrator) จึงจะปรับค่าเครือข่ายได้"), "WiFi Booster Pro"); }
                 return;
             }
             Application.Run(new MainForm(Array.IndexOf(args, "--tray") >= 0));
@@ -62,7 +84,7 @@ namespace WiFiBooster
         // แบบพกพา: ถ้ามีไฟล์ portable.txt ข้างโปรแกรม จะเก็บข้อมูลไว้ในโฟลเดอร์ Data ข้างโปรแกรมแทน
         static bool Portable() { return File.Exists(Path.Combine(HomeDir(), "portable.txt")); }
 
-        static string DataDir()
+        internal static string DataDir()
         {
             if (Portable()) return Path.Combine(HomeDir(), "Data");
             return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WiFiBoosterPro");
@@ -90,6 +112,7 @@ namespace WiFiBooster
         void SetPref(string k, string v)
         {
             if (k == null || v == null || !Regex.IsMatch(k, "^[a-z0-9._]{1,30}$") || !Regex.IsMatch(v, "^[A-Za-z0-9._:,/ -]{0,60}$")) return;
+            if (k == "lang") L.En = v == "en";
             lock (prefLock)
             {
                 try
@@ -172,6 +195,26 @@ namespace WiFiBooster
             });
         }
 
+        // เปิดเว็บเครื่องมือวัดความเร็วในเบราว์เซอร์ปกติ เฉพาะรายการที่กำหนดไว้ตายตัวนี้ (หน้าเว็บส่งมาแค่ชื่อรหัส ไม่ใช่ URL)
+        static readonly Dictionary<string, string> ExtLinks = new Dictionary<string, string>
+        {
+            { "speedtest", "https://www.speedtest.net/" },
+            { "fast", "https://fast.com/" },
+            { "google", "https://www.google.com/search?q=internet+speed+test" },
+            { "cloudflare", "https://speed.cloudflare.com/" },
+            { "waveform", "https://www.waveform.com/tools/bufferbloat" },
+            { "testmy", "https://testmy.net/" },
+            { "ooklacli", "https://www.speedtest.net/apps/cli" },
+            { "fastcli", "https://github.com/sindresorhus/fast-cli" },
+            { "iperf", "https://iperf.fr/iperf-servers.php" }
+        };
+        void OpenExt(string id)
+        {
+            string url;
+            if (id == null || !ExtLinks.TryGetValue(id, out url)) return;
+            try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); } catch (Exception) { }
+        }
+
         void Autostart(string mode)
         {
             ThreadPool.QueueUserWorkItem(delegate
@@ -206,8 +249,8 @@ namespace WiFiBooster
             tray.Icon = Icon ?? SystemIcons.Application;
             tray.Text = "WiFi Booster Pro";
             ContextMenuStrip menu = new ContextMenuStrip();
-            menu.Items.Add("เปิดหน้าต่าง", null, delegate { ShowMain(); });
-            menu.Items.Add("ออกจากโปรแกรม", null, delegate { Quit(); });
+            menu.Items.Add(L.T("เปิดหน้าต่าง"), null, delegate { ShowMain(); });
+            menu.Items.Add(L.T("ออกจากโปรแกรม"), null, delegate { Quit(); });
             tray.ContextMenuStrip = menu;
             tray.DoubleClick += delegate { ShowMain(); };
             tray.Visible = true;
@@ -225,10 +268,10 @@ namespace WiFiBooster
                 {
                     e.Cancel = true;
                     Hide();
-                    if (!tipShown) { tipShown = true; tray.ShowBalloonTip(4000, "WiFi Booster Pro", "ยังทำงานอยู่เบื้องหลัง คลิกขวาที่ไอคอนเพื่อเปิดหรือออก", ToolTipIcon.Info); }
+                    if (!tipShown) { tipShown = true; tray.ShowBalloonTip(4000, "WiFi Booster Pro", L.T("ยังทำงานอยู่เบื้องหลัง คลิกขวาที่ไอคอนเพื่อเปิดหรือออก"), ToolTipIcon.Info); }
                     return;
                 }
-                if (busy && MessageBox.Show("กำลังทำงานอยู่ ต้องการปิดโปรแกรมใช่หรือไม่?", Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) e.Cancel = true;
+                if (busy && MessageBox.Show(L.T("กำลังทำงานอยู่ ต้องการปิดโปรแกรมใช่หรือไม่?"), Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) e.Cancel = true;
                 else { StopWatchdog(); RestoreKillSwitch(); tray.Visible = false; tray.Dispose(); }
             };
         }
@@ -246,6 +289,8 @@ namespace WiFiBooster
             string prefs = new JavaScriptSerializer().Serialize(pd).Replace("<", "\\u003c");
             return Resource("index.html")
                 .Replace("<link rel=\"stylesheet\" href=\"ui.css\">", "<script>window.__prefs=" + prefs + ";</script><style>" + Resource("ui.css") + "</style>")
+                .Replace("<script src=\"lang-en.js\"></script>", "<script>" + Resource("lang-en.js") + "</script>")
+                .Replace("<script src=\"i18n.js\"></script>", "<script>" + Resource("i18n.js") + "</script>")
                 .Replace("<script src=\"ui.js\"></script>", "<script>" + Resource("ui.js") + "</script>")
                 .Replace("<script src=\"app.js\"></script>", "<script>" + Resource("app.js") + "</script>");
         }
@@ -323,9 +368,9 @@ namespace WiFiBooster
             }
             hidePending = false; Opacity = 1; ShowInTaskbar = true;
             string rep = StartupReport(last, dirs);
-            MessageBox.Show(this, "เปิดหน้าจอโปรแกรมไม่ได้\n\n" + (last == null ? "" : last.Message) +
-                "\n\nลองปิดโปรแกรมนี้ที่ค้างอยู่ใน Task Manager (WiFi Booster Pro และ msedgewebview2) แล้วเปิดใหม่\nหรือติดตั้ง Microsoft Edge WebView2 Runtime (ตัวติดตั้ง Setup.exe มีให้ในตัว)" +
-                (rep == null ? "" : "\n\nสร้างไฟล์รายงานไว้ให้แล้ว ส่งไฟล์นี้มาได้เลย:\n" + rep), Text);
+            MessageBox.Show(this, L.T("เปิดหน้าจอโปรแกรมไม่ได้\n\n") + (last == null ? "" : last.Message) +
+                L.T("\n\nลองปิดโปรแกรมนี้ที่ค้างอยู่ใน Task Manager (WiFi Booster Pro และ msedgewebview2) แล้วเปิดใหม่\nหรือติดตั้ง Microsoft Edge WebView2 Runtime (ตัวติดตั้ง Setup.exe มีให้ในตัว)") +
+                (rep == null ? "" : L.T("\n\nสร้างไฟล์รายงานไว้ให้แล้ว ส่งไฟล์นี้มาได้เลย:\n") + rep), Text);
             Close();
         }
 
@@ -337,6 +382,7 @@ namespace WiFiBooster
                 string cmd = (string)m["cmd"];
                 if (cmd == "savelog") SaveLog((string)m["text"]);
                 if (cmd == "upd_apply") { ApplyUpdate(); return; }
+                if (cmd == "openext") { OpenExt(m.ContainsKey("id") ? (string)m["id"] : null); return; }
                 if (cmd == "report") { MakeReport(m.ContainsKey("text") ? (string)m["text"] : ""); return; }
                 if (cmd == "wd_start") { StartBg("wd", "wd_run", m.ContainsKey("a1") ? (string)m["a1"] : "10"); return; }
                 if (cmd == "vpn_save") { VpnSave(m); return; }

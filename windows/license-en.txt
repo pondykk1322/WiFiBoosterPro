@@ -1,0 +1,44 @@
+WiFi Booster Pro - Terms of Use
+Version 4.x
+
+(This English text is a courtesy translation of the Thai terms. If the two differ, the Thai version applies. It has not been reviewed by a lawyer.)
+
+Please read these terms before installing and using the app. By clicking "I accept" and installing the app, you agree to everything below. If you do not agree, please do not install or use this app.
+
+1. License to use
+The app is free to use. You may install and use it on your own computers. You may not modify it to hide malicious software, and you may not redistribute it in a way that makes others believe it is someone else's work or product. The developer reserves all rights to the app itself.
+
+2. What the app does to your computer
+To work, the app may:
+ - change DNS, IP and network adapter settings (Wi-Fi and LAN cable), driver values, and network-related registry values
+ - change the Windows power plan and TCP settings
+ - enable, disable or restart network adapters and renew the IP address
+ - create and edit Windows Firewall rules when you turn on the VPN Kill switch
+ - create an autostart task and a system tray icon when you turn them on
+ - open related external programs such as OpenVPN and adb when you ask it to
+Some features need Administrator rights. Most tweaks have a Restore button. Use Restore before uninstalling.
+
+3. No warranty
+The app is provided "as is" without any warranty, express or implied. Results depend on your device, driver and network, and the internet may not get faster. The developer is not responsible for any damage from using or being unable to use the app, such as a temporary loss of internet, data loss, or data charges. You use it at your own risk.
+
+4. Privacy
+The app does not collect or send your personal data to the developer. Settings and history are stored only on your computer. VPN passwords are not saved to disk.
+When you use certain features, the app connects to these external services:
+ - github.com: check for and download updates
+ - ipify.org, ipwho.is: see the IP address and country of your VPN and internet provider
+ - vpngate.net: fetch the VPN Gate server list
+ - speed.cloudflare.com: internet speed test
+ - api.macvendors.com: look up the device maker (only when you press the button; only the first 3 bytes of the MAC address are sent)
+These services have their own privacy policies.
+
+5. Using a VPN
+You are responsible for using a VPN lawfully and in line with the terms of your network provider and the websites you use. VPN Gate servers are run by volunteers. Server owners may see your unencrypted data, so do not use them for bank accounts or important passwords.
+
+6. Third-party software shipped with the installer
+ - OpenVPN 2.7.10 is free software under the GNU GPL v2 license of OpenVPN Inc. See openvpn.net for details.
+ - Microsoft Edge WebView2 Runtime belongs to Microsoft and is used under Microsoft's terms.
+ - Android platform-tools (adb) belong to Google and are used under the Apache 2.0 license.
+This software is under its owners' licenses and is not covered by these terms.
+
+7. Uninstalling and changes to these terms
+You can uninstall at any time from Settings > Apps or from the uninstall shortcut. The developer may change these terms in a later version and will ask you to accept them again during installation.

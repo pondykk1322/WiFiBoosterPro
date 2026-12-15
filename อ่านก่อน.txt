@@ -1,0 +1,3 @@
+วิธีอัปขึ้น GitHub (v4.3 คอม / v3.4 มือถือ)
+1) โค้ด: คัดลอกทุกอย่างในโฟลเดอร์ source ไปทับในโฟลเดอร์โปรเจกต์ แล้ว git add . / git commit / git push (ห้ามอัปไฟล์ .keystore)
+2) Release: GitHub > Releases > Draft a new release > Tag = v4.3 > แนบไฟล์ทั้งหมดในโฟลเดอร์ release-assets (5 ไฟล์ ชื่อห้ามเปลี่ยน) > Publish

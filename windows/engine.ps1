@@ -157,10 +157,18 @@ public static class WbSpeed
     public static long Bytes;
     public static volatile bool Stop;
     public static string Err = "";
+    public static int Idx;
+    public static int Status;
     static Thread[] ts;
+    const string UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36";
+    static void Hdr(HttpWebRequest rq, string u)
+    {
+        rq.UserAgent = UA;
+        if (u.IndexOf("speed.cloudflare.com") >= 0) { rq.Referer = "https://speed.cloudflare.com/"; rq.Headers["Origin"] = "https://speed.cloudflare.com"; }
+    }
     public static void Start(string mode, string url, int streams)
     {
-        Bytes = 0; Stop = false; Err = "";
+        Bytes = 0; Stop = false; Err = ""; Idx = 0; Status = 0;
         ServicePointManager.DefaultConnectionLimit = 64;
         ts = new Thread[streams];
         for (int i = 0; i < streams; i++)
@@ -177,12 +185,14 @@ public static class WbSpeed
     static void Down(string url)
     {
         byte[] b = new byte[65536];
+        string[] us = url.Split('|');
         while (!Stop)
         {
+            string u = us[Math.Min(Idx, us.Length - 1)];
             try
             {
-                HttpWebRequest rq = (HttpWebRequest)WebRequest.Create(url);
-                rq.UserAgent = "WiFiBoosterPro"; rq.Timeout = 15000; rq.ReadWriteTimeout = 15000;
+                HttpWebRequest rq = (HttpWebRequest)WebRequest.Create(u);
+                Hdr(rq, u); rq.Timeout = 15000; rq.ReadWriteTimeout = 15000;
                 using (WebResponse rs = rq.GetResponse())
                 using (Stream st = rs.GetResponseStream())
                 {
@@ -190,6 +200,16 @@ public static class WbSpeed
                     while (!Stop && (n = st.Read(b, 0, b.Length)) > 0) Interlocked.Add(ref Bytes, n);
                     if (Stop) rq.Abort();
                 }
+            }
+            catch (WebException e)
+            {
+                if (Stop) break;
+                Err = e.Message;
+                HttpWebResponse hr = e.Response as HttpWebResponse;
+                if (hr != null) Status = (int)hr.StatusCode;
+                // 403/429/5xx: ข้ามไปใช้เซิร์ฟเวอร์สำรองตัวถัดไป
+                if (hr != null && ((int)hr.StatusCode == 403 || (int)hr.StatusCode == 429 || (int)hr.StatusCode >= 500 || (int)hr.StatusCode == 404) && Idx < us.Length - 1) Interlocked.Increment(ref Idx);
+                Thread.Sleep(300);
             }
             catch (Exception e) { if (!Stop) { Err = e.Message; Thread.Sleep(300); } }
         }
@@ -205,7 +225,7 @@ public static class WbSpeed
             try
             {
                 rq = (HttpWebRequest)WebRequest.Create(url);
-                rq.UserAgent = "WiFiBoosterPro"; rq.Method = "POST"; rq.ContentType = "application/octet-stream";
+                Hdr(rq, url); rq.Method = "POST"; rq.ContentType = "application/octet-stream";
                 rq.ContentLength = total; rq.AllowWriteStreamBuffering = false; rq.Timeout = 15000; rq.ReadWriteTimeout = 15000;
                 using (Stream os = rq.GetRequestStream())
                 {
@@ -230,8 +250,56 @@ function Speed-Ping([string]$target) {
     try { $r = (New-Object Net.NetworkInformation.Ping).Send($target, 900); if ($r.Status -eq 'Success') { return [int]$r.RoundtripTime } } catch {}
     return -1
 }
-function Speed-Test([string]$mode, [string]$base) {
-    if (-not $base) { $base = 'https://speed.cloudflare.com' }
+function Speed-Finish($down, $up, $ping, $jit, $loaded) {
+    $bloat = if ($loaded -ge 0) { $loaded - $ping } else { -1 }
+    $grade = if ($bloat -lt 0) { '-' } elseif ($bloat -lt 30) { 'A' } elseif ($bloat -lt 60) { 'B' } elseif ($bloat -lt 120) { 'C' } elseif ($bloat -lt 250) { 'D' } else { 'F' }
+    Emit 'SPD' @('result', $down, $up, $ping, $jit, $loaded, $grade)
+    try { Add-Content -LiteralPath (Speed-Hist-File) -Value ("{0},{1},{2},{3},{4}" -f (Get-Date).ToString('yyyy-MM-dd HH:mm'), $down, $up, $ping, $jit) -Encoding UTF8 } catch {}
+    Log "✔ วัดความเร็ว: ดาวน์โหลด $down Mbps อัปโหลด $up Mbps ปิง $ping ms"
+}
+function Speed-Ookla([string]$mode) {
+    $exe = ''
+    $cands = @()
+    try { $c = Get-Command 'speedtest.exe' -ErrorAction SilentlyContinue | Select-Object -First 1; if ($c) { $cands += $c.Source } } catch {}
+    if ($env:WB_HOME) { $cands += (Join-Path $env:WB_HOME 'speedtest.exe') }
+    $cands += (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\speedtest.exe'), (Join-Path $env:ProgramFiles 'Speedtest\speedtest.exe')
+    foreach ($c in $cands) {
+        if ($c -and (Test-Path -LiteralPath $c)) {
+            try { $v = (& $c --version 2>&1 | Out-String); if ($v -match 'Speedtest by Ookla') { $exe = $c; break } } catch {}
+        }
+    }
+    if (-not $exe) { Emit 'SPD' @('unavail', 'ookla', 'ไม่พบ Ookla Speedtest CLI ในเครื่อง'); return }
+    Emit 'SPD' @('phase', 'ping', 0, 3)
+    $psi = New-Object Diagnostics.ProcessStartInfo
+    $psi.FileName = $exe; $psi.Arguments = '--accept-license --accept-gdpr -f jsonl -p no'
+    $psi.UseShellExecute = $false; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.CreateNoWindow = $true
+    $pr = [Diagnostics.Process]::Start($psi)
+    $ping = 0; $jit = 0; $down = 0.0; $up = 0.0; $loaded = -1; $got = $false; $sw = [Diagnostics.Stopwatch]::StartNew()
+    while (-not $pr.StandardOutput.EndOfStream) {
+        $ln = $pr.StandardOutput.ReadLine()
+        if (-not $ln -or $ln[0] -ne '{') { continue }
+        try { $o = $ln | ConvertFrom-Json } catch { continue }
+        switch ("" + $o.type) {
+            'ping' { $ping = [int][Math]::Round([double]$o.ping.latency); $jit = [int][Math]::Round([double]$o.ping.jitter); Emit 'SPD' @('ping', $ping, $jit, 'ookla') }
+            'download' { Emit 'SPD' @('tick', 'down', [Math]::Round([double]$o.download.bandwidth * 8 / 1e6, 1), [int](100 * [double]$o.download.progress)) }
+            'upload' { Emit 'SPD' @('tick', 'up', [Math]::Round([double]$o.upload.bandwidth * 8 / 1e6, 1), [int](100 * [double]$o.upload.progress)) }
+            'result' {
+                $got = $true
+                $down = [Math]::Round([double]$o.download.bandwidth * 8 / 1e6, 1); $up = [Math]::Round([double]$o.upload.bandwidth * 8 / 1e6, 1)
+                $ping = [int][Math]::Round([double]$o.ping.latency); $jit = [int][Math]::Round([double]$o.ping.jitter)
+                if ($o.download.latency -and $o.download.latency.iqm) { $loaded = [int][Math]::Round([double]$o.download.latency.iqm) }
+                if ($o.server) { Emit 'SPD' @('server', ("" + $o.server.name) -replace '[^\p{L}\p{N} .,()-]', '') }
+            }
+        }
+        if ($sw.Elapsed.TotalSeconds -gt 180) { try { $pr.Kill() } catch {}; break }
+    }
+    try { $pr.WaitForExit(5000) | Out-Null } catch {}
+    if (-not $got) { Emit 'SPD' @('error', 'Ookla CLI ทำงานไม่สำเร็จ (ตรวจว่าเน็ตใช้ได้ หรือลองรัน speedtest ใน PowerShell เอง)'); return }
+    Speed-Finish $down $up $ping $jit $loaded
+}
+function Speed-Test([string]$mode, [string]$provider) {
+    if ($provider -eq 'ookla') { Speed-Ookla $mode; return }
+    $base = 'https://speed.cloudflare.com'
     $secs = if ($mode -eq 'saver') { 4 } else { 8 }
     $warm = if ($mode -eq 'saver') { 1.0 } else { 1.5 }
     try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 } catch {}
@@ -253,7 +321,7 @@ function Speed-Test([string]$mode, [string]$base) {
     $jit = 0; if ($idle.Count -gt 1) { $d = @(); for ($i = 1; $i -lt $idle.Count; $i++) { $d += [Math]::Abs($idle[$i] - $idle[$i - 1]) }; $jit = [int][Math]::Round(($d | Measure-Object -Average).Average) }
     Emit 'SPD' @('ping', $pingAvg, $jit, $how)
     $res = @{}
-    foreach ($ph in @(@('down', 6, "$base/__down?bytes=200000000"), @('up', 4, "$base/__up"))) {
+    foreach ($ph in @(@('down', 6, "$base/__down?bytes=25000000|$base/__down?bytes=10000000|https://proof.ovh.net/files/100Mb.dat|https://speedtest.tele2.net/100MB.zip"), @('up', 4, "$base/__up"))) {
         $name = $ph[0]
         Emit 'SPD' @('phase', $name, 0, 0)
         [WbSpeed]::Start($name, $ph[2], $ph[1])
@@ -277,7 +345,12 @@ function Speed-Test([string]$mode, [string]$base) {
         if ($base0 -ge 0 -and $tEnd -gt $tb) { $mb = ($bEnd - $base0) * 8 / 1e6 / ($tEnd - $tb) }
         $res[$name] = [Math]::Round($mb, 1)
         if ($name -eq 'down') { $res['loaded'] = $(if ($loaded.Count) { [int][Math]::Round(($loaded | Measure-Object -Average).Average) } else { -1 }) }
-        if ($mb -le 0 -and $err) { Emit 'SPD' @('error', "วัด$(if ($name -eq 'down') { 'ดาวน์โหลด' } else { 'อัปโหลด' })ไม่สำเร็จ: $err"); return }
+        if ($name -eq 'down') { $srv = @('Cloudflare', 'Cloudflare', 'OVH', 'Tele2')[[Math]::Min([WbSpeed]::Idx, 3)]; Emit 'SPD' @('server', $srv) }
+        if ($mb -le 0 -and $err) {
+            $why = if ([WbSpeed]::Status -eq 403) { 'เซิร์ฟเวอร์ปฏิเสธการเชื่อมต่อ (403) ทั้งตัวหลักและตัวสำรอง อาจเป็นเพราะเครือข่ายนี้บล็อก หรือผู้ให้บริการจำกัดการวัด' } else { $err }
+            Emit 'SPD' @('error', "วัด$(if ($name -eq 'down') { 'ดาวน์โหลด' } else { 'อัปโหลด' })ไม่สำเร็จ: $why")
+            return
+        }
     }
     $bloat = if ($res['loaded'] -ge 0) { $res['loaded'] - $pingAvg } else { -1 }
     $grade = if ($bloat -lt 0) { '-' } elseif ($bloat -lt 30) { 'A' } elseif ($bloat -lt 60) { 'B' } elseif ($bloat -lt 120) { 'C' } elseif ($bloat -lt 250) { 'D' } else { 'F' }
@@ -2322,7 +2395,7 @@ try {
         'upd_check' { Check-Update $a1 }
         'upd_install' { Upd-Install }
         'preflight' { Run-Preflight }
-        'speed_test' { Speed-Test $a1 '' }
+        'speed_test' { Speed-Test $a1 $a2 }
         'speed_hist' { Speed-Hist }
         'dev_scan' { Dev-Scan }
         'dev_vendor' { Dev-Vendor }
