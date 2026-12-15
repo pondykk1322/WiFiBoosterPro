@@ -660,8 +660,8 @@ function speedPaint(){
   if(!R||!R.arc.isConnected){ if(state.page==='speed') render(); return; }
   const v=s.st==='run'&&(s.phase==='down'||s.phase==='up')?s.now:(s.st==='done'?s.down:0);
   R.arc.style.strokeDashoffset=String(GL*(1-gfrac(v)));
-  R.num.textContent=s.st==='run'?(s.phase==='ping'?'…':v.toFixed(v<10?1:0)):(s.st==='done'?String(s.down.toFixed(s.down<10?1:0)):'0');
-  R.lab.textContent=s.st==='run'?({ping:'กำลังวัดปิง',down:'กำลังวัดดาวน์โหลด',up:'กำลังวัดอัปโหลด'}[s.phase]||''):(s.st==='done'?'ดาวน์โหลด (Mbps)':s.st==='err'?'ไม่สำเร็จ':'พร้อมวัด');
+  R.num.textContent=s.st==='run'?(s.phase==='ping'||s.phase==='install'?'…':v.toFixed(v<10?1:0)):(s.st==='done'?String(s.down.toFixed(s.down<10?1:0)):'0');
+  R.lab.textContent=s.st==='run'?({ping:'กำลังวัดปิง',down:'กำลังวัดดาวน์โหลด',up:'กำลังวัดอัปโหลด',install:'กำลังติดตั้ง Ookla CLI ให้อัตโนมัติ…'}[s.phase]||''):(s.st==='done'?'ดาวน์โหลด (Mbps)':s.st==='err'?'ไม่สำเร็จ':'พร้อมวัด');
   R.bar.style.width=(s.st==='run'?s.pc:0)+'%';
   const set=(k,t)=>{ if(R[k]) R[k].textContent=t; };
   set('tDown',s.down==null?'—':s.down.toFixed(1)); set('tUp',s.up==null?'—':s.up.toFixed(1)); set('tPing',s.ping==null?'—':s.ping+' ms'); set('tJit',s.jit==null?'—':s.jit+' ms');
@@ -694,7 +694,7 @@ const SPD_PROV={
   cf:{n:'Cloudflare',t:'app',why:'วัดในแอปโดยตรง ใช้ speed.cloudflare.com ถ้าเซิร์ฟเวอร์หลักปฏิเสธ (403) แอปจะสลับไปใช้เซิร์ฟเวอร์สำรองให้อัตโนมัติ มีปิงตอนเน็ตว่าง jitter และปิงตอนโหลดหนักครบ'},
   waveform:{n:'Waveform Bufferbloat',t:'web',why:'Waveform วัดความหน่วงตอนโหลดหนัก (bufferbloat) ในเบราว์เซอร์ของเขา ฝังหรืออ่านผลมาใส่เกจไม่ได้ จึงเปิดในเบราว์เซอร์ให้แทน (ในแอปมีเกรดความหน่วงขณะโหลดจากสาย Cloudflare ให้เทียบอยู่แล้ว)'},
   testmy:{n:'TestMy.net',t:'web',why:'TestMy.net วัดและบันทึกผลบนเว็บของเขา ฝังหรืออ่านผลมาใส่เกจไม่ได้ จึงเปิดในเบราว์เซอร์ให้แทน'},
-  ookla:{n:'Ookla Speedtest CLI',t:'app',cli:'winget install Ookla.Speedtest.CLI',why:'ใช้ตัว speedtest.exe ของ Ookla ในเครื่องคุณ แอปจะเรียกให้เองแล้วใส่ผลในเกจ ต้องติดตั้งโปรแกรมนี้ก่อน (แอปไม่ได้ติดตั้งให้เอง) การรันจะยอมรับข้อตกลงของ Ookla ในนามคุณ'},
+  ookla:{n:'Ookla Speedtest CLI',t:'app',cli:'winget install Ookla.Speedtest.CLI',why:'ใช้ตัว speedtest.exe ของ Ookla ในเครื่องคุณ แอปจะเรียกให้เองแล้วใส่ผลในเกจ ถ้ายังไม่มีในเครื่อง แอปจะติดตั้งให้เองผ่าน winget แล้ววัดต่อให้ทันที (ต้องมี winget และเน็ต) การรันจะยอมรับข้อตกลงของ Ookla ในนามคุณ'},
   fastcli:{n:'fast-cli',t:'cli',cli:'npx fast-cli --upload',link:'fastcli',why:'fast-cli เป็นโปรแกรมบรรทัดคำสั่งที่ต้องมี Node.js และรันใน Terminal ของคุณเอง แอปจึงรันแทนให้ไม่ได้ คัดลอกคำสั่งด้านล่างไปรันใน PowerShell'},
   iperf:{n:'iperf3',t:'cli',cli:'iperf3 -c <เซิร์ฟเวอร์จากรายการ> -p 5201 -P 4 -R',link:'iperf',why:'iperf3 วัดความเร็วไปยังเซิร์ฟเวอร์ iperf ที่คุณเลือกเอง (ใช้กับเน็ตในบ้านหรือเซิร์ฟเวอร์ของคุณ) ต้องติดตั้ง iperf3 และรันใน Terminal แอปจึงรันแทนให้ไม่ได้ เลือกเซิร์ฟเวอร์จากรายการบนเว็บ iperf.fr แล้วใช้คำสั่งด้านล่าง'}
 };
@@ -712,6 +712,7 @@ function providerInfo(){
   const kids=[h('div',null,P.why)];
   const showCli=P.cli&&(P.t!=='app'||s.unavail===s.prov);
   if(s.unavail===s.prov) kids.unshift(h('div',{style:'font-weight:600;margin-bottom:6px'},'ยังรันในแอปไม่ได้: ไม่พบโปรแกรมนี้ในเครื่อง'));
+  if(s.unavail===s.prov&&s.unavailMsg) kids.splice(1,0,h('div',{style:'margin-bottom:6px'},s.unavailMsg));
   if(showCli) kids.push(h('div.row',{style:'margin-top:10px'},h('span.grow',null,h('code',{style:'user-select:all'},P.cli)),btn('คัดลอกคำสั่ง',()=>copyText(P.cli),'small')));
   if(P.t==='web') kids.push(h('div.bar',{style:'margin-top:10px'},btn('เปิด '+P.n+' ในเบราว์เซอร์',()=>send({cmd:'openext',id:s.prov}),'primary','globe')));
   else if(P.link) kids.push(h('div.bar',{style:'margin-top:10px'},btn('เปิดหน้าโปรแกรม',()=>send({cmd:'openext',id:P.link}),'','globe')));
@@ -827,7 +828,7 @@ function settingsView(){
       row('shield','ความถี่ตรวจของ "ต่อเน็ตอัตโนมัติ"','ถี่ขึ้นหายหลุดเร็วขึ้น แต่ใช้ทรัพยากรมากขึ้นเล็กน้อย',ivSel)),
     h('div.note.info',null,'เมื่อมีฟีเจอร์เบื้องหลังเปิดอยู่ (ต่อเน็ตอัตโนมัติ, บันทึกคุณภาพเน็ต, โปรไฟล์ตามโปรแกรม) การกดปิดหน้าต่างจะย่อไปอยู่ที่ถาดระบบแทน คลิกขวาที่ไอคอนเพื่อเปิดหรือออกจากโปรแกรม'),
     h('h2',null,'ข้อมูลโปรแกรม'),h('div.list',null,
-      row('file','เวอร์ชัน','WiFi Booster Pro 4.4.0 (คอม)'+(P.portable==='1'?' · แบบพกพา เก็บข้อมูลในโฟลเดอร์ Data ข้างโปรแกรม':''),h("span.badge",null,"4.4.0")),
+      row('file','เวอร์ชัน','WiFi Booster Pro 4.4.1 (คอม)'+(P.portable==='1'?' · แบบพกพา เก็บข้อมูลในโฟลเดอร์ Data ข้างโปรแกรม':''),h("span.badge",null,"4.4.1")),
       row('file','โฟลเดอร์ไฟล์สำรอง','ค่า registry เดิมที่สำรองไว้ก่อนปรับแต่ง',btn('เปิด',()=>run('backupdir'),'small')))
   ];
 }
@@ -1020,7 +1021,7 @@ function onLine(line){
     else if(f[0]==='tick'){ s.phase=f[1]; s.now=+f[2]; s.pc=+f[3]; if(f[1]==='down') s.down=+f[2]; if(f[1]==='up') s.up=+f[2]; }
     else if(f[0]==='result'){ s.st='done'; s.down=+f[1]; s.up=+f[2]; s.ping=+f[3]; s.jit=+f[4]; s.loaded=+f[5]; s.grade=f[6]; s.now=0; run('speed_hist'); }
     else if(f[0]==='server'){ s.server=f[1]; }
-    else if(f[0]==='unavail'){ s.st='idle'; s.unavail=f[1]; render(); }
+    else if(f[0]==='unavail'){ s.st='idle'; s.unavail=f[1]; s.unavailMsg=f[2]||''; render(); }
     else if(f[0]==='error'){ s.st='err'; s.err=f[1]; }
     if(state.page==='speed') speedPaint(); }
   else if(type==='SPDH'){ const s=state.spd; if(!s.histFresh){ s.hist=[]; s.histFresh=true; setTimeout(()=>{ s.histFresh=false; if(state.page==='speed'&&s.st!=='run') render(); },400); } s.hist.push({t:f[0],d:+f[1],u:+f[2],p:+f[3],j:+f[4]}); }

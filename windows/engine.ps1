@@ -257,18 +257,48 @@ function Speed-Finish($down, $up, $ping, $jit, $loaded) {
     try { Add-Content -LiteralPath (Speed-Hist-File) -Value ("{0},{1},{2},{3},{4}" -f (Get-Date).ToString('yyyy-MM-dd HH:mm'), $down, $up, $ping, $jit) -Encoding UTF8 } catch {}
     Log "✔ วัดความเร็ว: ดาวน์โหลด $down Mbps อัปโหลด $up Mbps ปิง $ping ms"
 }
-function Speed-Ookla([string]$mode) {
-    $exe = ''
+function Find-Ookla {
     $cands = @()
     try { $c = Get-Command 'speedtest.exe' -ErrorAction SilentlyContinue | Select-Object -First 1; if ($c) { $cands += $c.Source } } catch {}
     if ($env:WB_HOME) { $cands += (Join-Path $env:WB_HOME 'speedtest.exe') }
-    $cands += (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\speedtest.exe'), (Join-Path $env:ProgramFiles 'Speedtest\speedtest.exe')
+    $cands += (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\speedtest.exe'), (Join-Path $env:ProgramFiles 'WinGet\Links\speedtest.exe'), (Join-Path $env:ProgramFiles 'Speedtest\speedtest.exe')
+    foreach ($root in @((Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages'), (Join-Path $env:ProgramFiles 'WinGet\Packages'))) {
+        try { foreach ($d in (Get-ChildItem -LiteralPath $root -Directory -Filter 'Ookla.Speedtest.CLI*' -ErrorAction SilentlyContinue)) { $cands += (Join-Path $d.FullName 'speedtest.exe') } } catch {}
+    }
     foreach ($c in $cands) {
         if ($c -and (Test-Path -LiteralPath $c)) {
-            try { $v = (& $c --version 2>&1 | Out-String); if ($v -match 'Speedtest by Ookla') { $exe = $c; break } } catch {}
+            try { $v = (& $c --version 2>&1 | Out-String); if ($v -match 'Speedtest by Ookla') { return $c } } catch {}
         }
     }
-    if (-not $exe) { Emit 'SPD' @('unavail', 'ookla', 'ไม่พบ Ookla Speedtest CLI ในเครื่อง'); return }
+    return ''
+}
+# ถ้ายังไม่มี Ookla CLI ให้ติดตั้งให้เองผ่าน winget (ชื่อแพ็กเกจกำหนดตายตัว ไม่รับค่าจากภายนอก)
+function Install-Ookla {
+    $wg = $null
+    try { $wg = Get-Command 'winget.exe' -ErrorAction SilentlyContinue | Select-Object -First 1 } catch {}
+    if (-not $wg) { return 'nowinget' }
+    try {
+        $psi = New-Object Diagnostics.ProcessStartInfo
+        $psi.FileName = $wg.Source
+        $psi.Arguments = 'install -e --id Ookla.Speedtest.CLI --silent --accept-source-agreements --accept-package-agreements --disable-interactivity'
+        $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+        $pr = [Diagnostics.Process]::Start($psi)
+        $null = $pr.StandardOutput.ReadToEndAsync(); $null = $pr.StandardError.ReadToEndAsync()
+        if (-not $pr.WaitForExit(300000)) { try { $pr.Kill() } catch {}; return 'timeout' }
+    } catch { return 'fail' }
+    return 'ok'
+}
+function Speed-Ookla([string]$mode) {
+    $exe = Find-Ookla
+    if (-not $exe) {
+        Emit 'SPD' @('phase', 'install', 0, 0)
+        $r = Install-Ookla
+        $exe = Find-Ookla
+        if (-not $exe) {
+            $msg = if ($r -eq 'nowinget') { 'ไม่พบ winget ในเครื่อง จึงติดตั้ง Ookla CLI ให้อัตโนมัติไม่ได้ ติดตั้งเองจากปุ่มด้านล่างแล้วกดวัดอีกครั้ง' } else { 'ติดตั้ง Ookla CLI ให้อัตโนมัติไม่สำเร็จ (ตรวจว่าเน็ตใช้ได้ หรือติดตั้งเองจากปุ่มด้านล่าง)' }
+            Emit 'SPD' @('unavail', 'ookla', $msg); return
+        }
+    }
     Emit 'SPD' @('phase', 'ping', 0, 3)
     $psi = New-Object Diagnostics.ProcessStartInfo
     $psi.FileName = $exe; $psi.Arguments = '--accept-license --accept-gdpr -f jsonl -p no'

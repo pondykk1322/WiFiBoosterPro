@@ -1118,7 +1118,6 @@ window.__EN={
 "วัดในแอปโดยตรง ใช้ speed.cloudflare.com ถ้าเซิร์ฟเวอร์หลักปฏิเสธ (403) แอปจะสลับไปใช้เซิร์ฟเวอร์สำรองให้อัตโนมัติ มีปิงตอนเน็ตว่าง jitter และปิงตอนโหลดหนักครบ": "Runs inside the app using speed.cloudflare.com. If the main server refuses (403) the app switches to a backup server automatically. Includes idle ping, jitter and loaded ping.",
 "Waveform วัดความหน่วงตอนโหลดหนัก (bufferbloat) ในเบราว์เซอร์ของเขา ฝังหรืออ่านผลมาใส่เกจไม่ได้ จึงเปิดในเบราว์เซอร์ให้แทน (ในแอปมีเกรดความหน่วงขณะโหลดจากสาย Cloudflare ให้เทียบอยู่แล้ว)": "Waveform measures latency under load (bufferbloat) in its own browser page. It cannot be embedded or read into the gauge, so it opens in your browser. (The app already shows a loaded-latency grade from the Cloudflare test for comparison.)",
 "TestMy.net วัดและบันทึกผลบนเว็บของเขา ฝังหรืออ่านผลมาใส่เกจไม่ได้ จึงเปิดในเบราว์เซอร์ให้แทน": "TestMy.net measures and stores results on its own site. It cannot be embedded or read into the gauge, so it opens in your browser.",
-"ใช้ตัว speedtest.exe ของ Ookla ในเครื่องคุณ แอปจะเรียกให้เองแล้วใส่ผลในเกจ ต้องติดตั้งโปรแกรมนี้ก่อน (แอปไม่ได้ติดตั้งให้เอง) การรันจะยอมรับข้อตกลงของ Ookla ในนามคุณ": "Uses Ookla's speedtest.exe on your PC. The app runs it and fills the gauge. You must install it first (the app does not install it). Running it accepts Ookla's license terms on your behalf.",
 "fast-cli เป็นโปรแกรมบรรทัดคำสั่งที่ต้องมี Node.js และรันใน Terminal ของคุณเอง แอปจึงรันแทนให้ไม่ได้ คัดลอกคำสั่งด้านล่างไปรันใน PowerShell": "fast-cli is a command-line tool that needs Node.js and runs in your own terminal, so the app cannot run it for you. Copy the command below and run it in PowerShell.",
 "iperf3 -c <เซิร์ฟเวอร์จากรายการ> -p 5201 -P 4 -R": "iperf3 -c <server from the list> -p 5201 -P 4 -R",
 "iperf3 วัดความเร็วไปยังเซิร์ฟเวอร์ iperf ที่คุณเลือกเอง (ใช้กับเน็ตในบ้านหรือเซิร์ฟเวอร์ของคุณ) ต้องติดตั้ง iperf3 และรันใน Terminal แอปจึงรันแทนให้ไม่ได้ เลือกเซิร์ฟเวอร์จากรายการบนเว็บ iperf.fr แล้วใช้คำสั่งด้านล่าง": "iperf3 measures speed to an iperf server you choose (for your home network or your own server). It needs iperf3 installed and runs in a terminal, so the app cannot run it for you. Pick a server from the list on iperf.fr and use the command below.",
@@ -1187,5 +1186,9 @@ window.__EN={
 "ยังไม่ได้ดาวน์โหลดอัปเดต": "The update has not been downloaded yet",
 "ไฟล์อัปเดตไม่ตรงกับค่า SHA256 ที่ตรวจไว้ จึงไม่ติดตั้ง": "The update file does not match the verified SHA256 value, so it will not be installed",
 "เปิดตัวติดตั้งไม่ได้: ": "Could not start the installer: ",
-"✘ เรียก PowerShell ไม่ได้: ": "✘ Could not call PowerShell: "
+"✘ เรียก PowerShell ไม่ได้: ": "✘ Could not call PowerShell: ",
+"ใช้ตัว speedtest.exe ของ Ookla ในเครื่องคุณ แอปจะเรียกให้เองแล้วใส่ผลในเกจ ถ้ายังไม่มีในเครื่อง แอปจะติดตั้งให้เองผ่าน winget แล้ววัดต่อให้ทันที (ต้องมี winget และเน็ต) การรันจะยอมรับข้อตกลงของ Ookla ในนามคุณ": "Uses Ookla's speedtest.exe on your PC. The app runs it and fills the gauge. If it is not installed, the app installs it for you through winget and then continues the test (needs winget and internet). Running it accepts Ookla's license terms on your behalf.",
+"กำลังติดตั้ง Ookla CLI ให้อัตโนมัติ…": "Installing Ookla CLI automatically…",
+"ไม่พบ winget ในเครื่อง จึงติดตั้ง Ookla CLI ให้อัตโนมัติไม่ได้ ติดตั้งเองจากปุ่มด้านล่างแล้วกดวัดอีกครั้ง": "winget was not found on this PC, so Ookla CLI could not be installed automatically. Install it with the button below, then run the test again",
+"ติดตั้ง Ookla CLI ให้อัตโนมัติไม่สำเร็จ (ตรวจว่าเน็ตใช้ได้ หรือติดตั้งเองจากปุ่มด้านล่าง)": "Automatic installation of Ookla CLI failed (check that the internet works, or install it yourself with the button below)"
 };
