@@ -261,6 +261,7 @@ function Find-Ookla {
     $cands = @()
     try { $c = Get-Command 'speedtest.exe' -ErrorAction SilentlyContinue | Select-Object -First 1; if ($c) { $cands += $c.Source } } catch {}
     if ($env:WB_HOME) { $cands += (Join-Path $env:WB_HOME 'speedtest.exe') }
+    $cands += (Join-Path $global:DataRoot 'tools\ookla\speedtest.exe')
     $cands += (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\speedtest.exe'), (Join-Path $env:ProgramFiles 'WinGet\Links\speedtest.exe'), (Join-Path $env:ProgramFiles 'Speedtest\speedtest.exe')
     foreach ($root in @((Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages'), (Join-Path $env:ProgramFiles 'WinGet\Packages'))) {
         try { foreach ($d in (Get-ChildItem -LiteralPath $root -Directory -Filter 'Ookla.Speedtest.CLI*' -ErrorAction SilentlyContinue)) { $cands += (Join-Path $d.FullName 'speedtest.exe') } } catch {}
@@ -272,21 +273,62 @@ function Find-Ookla {
     }
     return ''
 }
-# ถ้ายังไม่มี Ookla CLI ให้ติดตั้งให้เองผ่าน winget (ชื่อแพ็กเกจกำหนดตายตัว ไม่รับค่าจากภายนอก)
+# ติดตั้ง Ookla CLI ให้เอง: วิธีที่ 1 โหลดไฟล์ zip ทางการของ Ookla (ไม่ต้องมี winget) วิธีที่ 2 ใช้ winget
+# ที่อยู่ดาวน์โหลดและชื่อแพ็กเกจกำหนดตายตัวในโค้ด ไม่รับค่าจากภายนอก
 function Install-Ookla {
+    $dir = Join-Path $global:DataRoot 'tools\ookla'
+    try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        Log '… กำลังดาวน์โหลด Ookla Speedtest CLI จากเว็บของ Ookla'
+        $tmp = Join-Path ([IO.Path]::GetTempPath()) 'WiFiBoosterPro-ookla.zip'
+        Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+        Invoke-WebRequest -Uri 'https://install.speedtest.net/app/cli/ookla-speedtest-1.2.0-win64.zip' -OutFile $tmp -UseBasicParsing -Headers @{ 'User-Agent' = 'WiFiBoosterPro' } -TimeoutSec 120 -ErrorAction Stop
+        Log '… กำลังแตกไฟล์และตรวจลายเซ็น'
+        Add-Type -AssemblyName System.IO.Compression.FileSystem
+        New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        $zip = [IO.Compression.ZipFile]::OpenRead($tmp)
+        try {
+            $e = $zip.Entries | Where-Object { $_.FullName -eq 'speedtest.exe' } | Select-Object -First 1
+            if (-not $e) { throw 'ไม่พบ speedtest.exe ในไฟล์ที่โหลด' }
+            [IO.Compression.ZipFileExtensions]::ExtractToFile($e, (Join-Path $dir 'speedtest.exe'), $true)
+        } finally { $zip.Dispose() }
+        Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
+        $sig = Get-AuthenticodeSignature -LiteralPath (Join-Path $dir 'speedtest.exe')
+        if ("" + $sig.Status -ne 'Valid') { Remove-Item -LiteralPath (Join-Path $dir 'speedtest.exe') -Force -ErrorAction SilentlyContinue; throw ('ลายเซ็นของไฟล์ไม่ผ่าน (' + $sig.Status + ') จึงไม่ใช้งาน') }
+        Log '✔ ติดตั้ง Ookla Speedtest CLI เรียบร้อย'
+        return 'ok'
+    } catch { Log ('⚠ วิธีโหลดตรง ไม่สำเร็จ: ' + $_.Exception.Message) }
     $wg = $null
     try { $wg = Get-Command 'winget.exe' -ErrorAction SilentlyContinue | Select-Object -First 1 } catch {}
-    if (-not $wg) { return 'nowinget' }
+    if (-not $wg) { Log '✘ ไม่พบ winget ในเครื่อง'; return 'nowinget' }
     try {
+        Log '… ลองติดตั้งผ่าน winget'
         $psi = New-Object Diagnostics.ProcessStartInfo
         $psi.FileName = $wg.Source
         $psi.Arguments = 'install -e --id Ookla.Speedtest.CLI --silent --accept-source-agreements --accept-package-agreements --disable-interactivity'
         $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
         $pr = [Diagnostics.Process]::Start($psi)
-        $null = $pr.StandardOutput.ReadToEndAsync(); $null = $pr.StandardError.ReadToEndAsync()
-        if (-not $pr.WaitForExit(300000)) { try { $pr.Kill() } catch {}; return 'timeout' }
-    } catch { return 'fail' }
+        $o = $pr.StandardOutput.ReadToEndAsync(); $er = $pr.StandardError.ReadToEndAsync()
+        if (-not $pr.WaitForExit(300000)) { try { $pr.Kill() } catch {}; Log '✘ winget ใช้เวลานานเกินไป'; return 'timeout' }
+        $txt = ("" + $o.Result + "`n" + $er.Result)
+        foreach ($l in ($txt -split "`r?`n" | Where-Object { $_ -match '\S' -and $_ -notmatch '^[\s\-\\|/█▒]+$' } | Select-Object -Last 4)) { Log ('   winget: ' + $l.Trim()) }
+        if ($pr.ExitCode -ne 0) { Log ('✘ winget จบด้วยรหัส ' + $pr.ExitCode) }
+    } catch { Log ('✘ เรียก winget ไม่ได้: ' + $_.Exception.Message); return 'fail' }
     return 'ok'
+}
+function Ookla-Check {
+    $x = Find-Ookla
+    Emit 'SPD' @('have', 'ookla', $(if ($x) { '1' } else { '0' }))
+}
+function Ookla-Install {
+    if (Find-Ookla) { Emit 'SPD' @('have', 'ookla', '1'); return }
+    $r = Install-Ookla
+    if (Find-Ookla) { Log '✔ พร้อมใช้งาน Ookla Speedtest CLI แล้ว'; Emit 'SPD' @('have', 'ookla', '1') }
+    else {
+        $msg = if ($r -eq 'nowinget') { 'ติดตั้งให้อัตโนมัติไม่สำเร็จ (โหลดจากเว็บ Ookla ไม่ได้ และเครื่องไม่มี winget) ตรวจว่าเน็ตใช้ได้ หรือติดตั้งเองจากปุ่มด้านล่าง' } else { 'ติดตั้ง Ookla CLI ให้อัตโนมัติไม่สำเร็จ (ตรวจว่าเน็ตใช้ได้ หรือติดตั้งเองจากปุ่มด้านล่าง) ดูรายละเอียดในบันทึกการทำงาน' }
+        Log ('✘ ' + $msg)
+        Emit 'SPD' @('unavail', 'ookla', $msg)
+    }
 }
 function Speed-Ookla([string]$mode) {
     $exe = Find-Ookla
@@ -295,7 +337,7 @@ function Speed-Ookla([string]$mode) {
         $r = Install-Ookla
         $exe = Find-Ookla
         if (-not $exe) {
-            $msg = if ($r -eq 'nowinget') { 'ไม่พบ winget ในเครื่อง จึงติดตั้ง Ookla CLI ให้อัตโนมัติไม่ได้ ติดตั้งเองจากปุ่มด้านล่างแล้วกดวัดอีกครั้ง' } else { 'ติดตั้ง Ookla CLI ให้อัตโนมัติไม่สำเร็จ (ตรวจว่าเน็ตใช้ได้ หรือติดตั้งเองจากปุ่มด้านล่าง)' }
+            $msg = if ($r -eq 'nowinget') { 'ติดตั้งให้อัตโนมัติไม่สำเร็จ (โหลดจากเว็บ Ookla ไม่ได้ และเครื่องไม่มี winget) ตรวจว่าเน็ตใช้ได้ หรือติดตั้งเองจากปุ่มด้านล่าง' } else { 'ติดตั้ง Ookla CLI ให้อัตโนมัติไม่สำเร็จ (ตรวจว่าเน็ตใช้ได้ หรือติดตั้งเองจากปุ่มด้านล่าง) ดูรายละเอียดในบันทึกการทำงาน' }
             Emit 'SPD' @('unavail', 'ookla', $msg); return
         }
     }
@@ -2424,6 +2466,8 @@ try {
         'info'      { $a = Get-TargetAdapter; if ($a) { Emit 'ADAPTER' @($a.InterfaceDescription, $a.Status, $(if (Test-IsLan $a) { 'lan' } else { 'wifi' })) } else { Emit 'ADAPTER' @('ไม่พบการ์ดเครือข่าย', '-', 'none') }; Send-Link }
         'upd_check' { Check-Update $a1 }
         'upd_install' { Upd-Install }
+        'ookla_check' { Ookla-Check }
+        'ookla_install' { Ookla-Install }
         'preflight' { Run-Preflight }
         'speed_test' { Speed-Test $a1 $a2 }
         'speed_hist' { Speed-Hist }

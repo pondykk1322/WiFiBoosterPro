@@ -73,10 +73,10 @@ const ALL = [...QUICK,...RECOVER,...DNS,...DNSTOOLS,...DIAG,...BACKUP,...WINTOOL
   ['ip_check','search','ตรวจ IPv4'],['ip_scan','pulse','สแกนหา IP ว่าง'],['ip_auto','undo','กลับเป็นอัตโนมัติ'],
   ['hist_load','history','โหลดประวัติ'],['hist_clear','trash','ล้างประวัติ'],['phone_status','phone','ตรวจการเชื่อมต่อมือถือ'],['phone_install','download','ติดตั้งแอปบนมือถือ'],['phone_grant','shield','ให้สิทธิ์แอปบนมือถือ'],['phone_all','check','ตั้งค่ามือถือ'],['phone_launch','phone','เปิดแอปบนมือถือ'],
   ['tw_apply','sliders','ใช้การปรับแต่ง'],['tw_revert','undo','ยกเลิกการปรับแต่ง'],['drv_set','chip','ตั้งค่าการ์ด'],['drv_rec','chip','ตั้งค่าการ์ดตามที่แนะนำ'],['drv_reset','undo','คืนค่าการ์ด']];
-ALL.push(['lan_info','plug','ตรวจสาย LAN'],['upd_install','download','ดาวน์โหลดอัปเดต'],['speed_test','gauge','วัดความเร็วเน็ต'],['dev_scan','users','สแกนเครือข่าย']);
+ALL.push(['ookla_install','download','ติดตั้ง Ookla Speedtest CLI'],['ookla_check','search','ตรวจ Ookla CLI'],['lan_info','plug','ตรวจสาย LAN'],['upd_install','download','ดาวน์โหลดอัปเดต'],['speed_test','gauge','วัดความเร็วเน็ต'],['dev_scan','users','สแกนเครือข่าย']);
 const nameOf = a => (ALL.find(x=>x[0]===a)||[0,0,'งาน'])[2];
-const NOOVERLAY = ['game_ping','speed_test','speed_hist','dev_scan','dev_vendor','dev_name','dev_list'];
-const SILENT = ['vpn_guifix','speed_test','dev_scan','dev_vendor','upd_install','speed_hist','dev_list','dev_name','vg_fetch','vg_add','ks_off','ks_status','ks_recover','vpn_dnsleak','vpn_geo','vpn_ping','vpn_env','vpn_list','vpn_del','link_get','link_set','upd_check','preflight','rules_load','rules_save','rules_pref','hist_load','mon_pref','info','tweaks','tw_status','checks','caps','drv_load','prof_load','wd_pref','game_list','phone_status','ip_precheck'];
+const NOOVERLAY = ['ookla_check','game_ping','speed_test','speed_hist','dev_scan','dev_vendor','dev_name','dev_list'];
+const SILENT = ['ookla_check','ookla_install','vpn_guifix','speed_test','dev_scan','dev_vendor','upd_install','speed_hist','dev_list','dev_name','vg_fetch','vg_add','ks_off','ks_status','ks_recover','vpn_dnsleak','vpn_geo','vpn_ping','vpn_env','vpn_list','vpn_del','link_get','link_set','upd_check','preflight','rules_load','rules_save','rules_pref','hist_load','mon_pref','info','tweaks','tw_status','checks','caps','drv_load','prof_load','wd_pref','game_list','phone_status','ip_precheck'];
 const SHOW_RESULT = ['quick','balanced','game','stable','save','allsafe','restartwifi','tw_apply','tw_revert','drv_set','drv_rec','drv_reset','revertall','dns_doh','ip_static','ip_auto','ip_all','phone_install','phone_grant','phone_all','phone_launch','phone_status','ip_precheck','lan_info'];
 
 /* ---------- เช็คว่าทำสิ่งนั้นได้ในเครื่องนี้ไหม (null = ได้) ---------- */
@@ -106,7 +106,7 @@ function run(action,a1,a2){
   if(action==='hist_load'){ state.hist=[]; state.hsum=null; }
   if(action==='game_ping'){ state.gping={}; state.gsum=null; state.gpid=a1; }
   if(action==='ip_precheck'||action==='ip_static') state.ipchk=null;
-  state.curArg=a1||''; if(!SILENT.includes(action)&&!NOOVERLAY.includes(action)) showProgress(action);
+  state.curArg=a1||''; if((!SILENT.includes(action)||action==='ookla_install')&&!NOOVERLAY.includes(action)) showProgress(action);
   paintBusy(); drawerHead();
   send({cmd:'run',action,a1:a1||'',a2:a2||''});
 }
@@ -694,7 +694,7 @@ const SPD_PROV={
   cf:{n:'Cloudflare',t:'app',why:'วัดในแอปโดยตรง ใช้ speed.cloudflare.com ถ้าเซิร์ฟเวอร์หลักปฏิเสธ (403) แอปจะสลับไปใช้เซิร์ฟเวอร์สำรองให้อัตโนมัติ มีปิงตอนเน็ตว่าง jitter และปิงตอนโหลดหนักครบ'},
   waveform:{n:'Waveform Bufferbloat',t:'web',why:'Waveform วัดความหน่วงตอนโหลดหนัก (bufferbloat) ในเบราว์เซอร์ของเขา ฝังหรืออ่านผลมาใส่เกจไม่ได้ จึงเปิดในเบราว์เซอร์ให้แทน (ในแอปมีเกรดความหน่วงขณะโหลดจากสาย Cloudflare ให้เทียบอยู่แล้ว)'},
   testmy:{n:'TestMy.net',t:'web',why:'TestMy.net วัดและบันทึกผลบนเว็บของเขา ฝังหรืออ่านผลมาใส่เกจไม่ได้ จึงเปิดในเบราว์เซอร์ให้แทน'},
-  ookla:{n:'Ookla Speedtest CLI',t:'app',cli:'winget install Ookla.Speedtest.CLI',why:'ใช้ตัว speedtest.exe ของ Ookla ในเครื่องคุณ แอปจะเรียกให้เองแล้วใส่ผลในเกจ ถ้ายังไม่มีในเครื่อง แอปจะติดตั้งให้เองผ่าน winget แล้ววัดต่อให้ทันที (ต้องมี winget และเน็ต) การรันจะยอมรับข้อตกลงของ Ookla ในนามคุณ'},
+  ookla:{n:'Ookla Speedtest CLI',t:'app',cli:'winget install Ookla.Speedtest.CLI',why:'ใช้ตัว speedtest.exe ของ Ookla ในเครื่องคุณ แอปจะเรียกให้เองแล้วใส่ผลในเกจ ถ้ายังไม่มีในเครื่อง กดปุ่ม "ติดตั้งเลย" แอปจะดาวน์โหลดจากเว็บ Ookla ติดตั้งให้ แล้ววัดต่อทันที การรันจะยอมรับข้อตกลงของ Ookla ในนามคุณ'},
   fastcli:{n:'fast-cli',t:'cli',cli:'npx fast-cli --upload',link:'fastcli',why:'fast-cli เป็นโปรแกรมบรรทัดคำสั่งที่ต้องมี Node.js และรันใน Terminal ของคุณเอง แอปจึงรันแทนให้ไม่ได้ คัดลอกคำสั่งด้านล่างไปรันใน PowerShell'},
   iperf:{n:'iperf3',t:'cli',cli:'iperf3 -c <เซิร์ฟเวอร์จากรายการ> -p 5201 -P 4 -R',link:'iperf',why:'iperf3 วัดความเร็วไปยังเซิร์ฟเวอร์ iperf ที่คุณเลือกเอง (ใช้กับเน็ตในบ้านหรือเซิร์ฟเวอร์ของคุณ) ต้องติดตั้ง iperf3 และรันใน Terminal แอปจึงรันแทนให้ไม่ได้ เลือกเซิร์ฟเวอร์จากรายการบนเว็บ iperf.fr แล้วใช้คำสั่งด้านล่าง'}
 };
@@ -710,9 +710,12 @@ function providerPicker(){
 function providerInfo(){
   const s=state.spd, P=SPD_PROV[s.prov]||SPD_PROV.cf;
   const kids=[h('div',null,P.why)];
-  const showCli=P.cli&&(P.t!=='app'||s.unavail===s.prov);
-  if(s.unavail===s.prov) kids.unshift(h('div',{style:'font-weight:600;margin-bottom:6px'},'ยังรันในแอปไม่ได้: ไม่พบโปรแกรมนี้ในเครื่อง'));
-  if(s.unavail===s.prov&&s.unavailMsg) kids.splice(1,0,h('div',{style:'margin-bottom:6px'},s.unavailMsg));
+  const showCli=P.cli&&(P.t!=='app'||s.unavail===s.prov||s.have===false);
+  const needInst=s.prov==='ookla'&&(s.have===false||s.unavail===s.prov);
+  if(needInst){ kids.unshift(h('div',{style:'font-weight:600;margin-bottom:6px'},'ยังไม่ได้ติดตั้ง Ookla Speedtest CLI ในเครื่องนี้')); }
+  else if(s.unavail===s.prov) kids.unshift(h('div',{style:'font-weight:600;margin-bottom:6px'},'ยังรันในแอปไม่ได้: ไม่พบโปรแกรมนี้ในเครื่อง'));
+  if(s.prov==='ookla'&&s.unavailMsg) kids.splice(1,0,h('div',{style:'margin-bottom:6px'},s.unavailMsg));
+  if(needInst) kids.push(h('div.bar',{style:'margin-top:12px'},btn(s.unavailMsg?'ลองติดตั้งอีกครั้ง':'ติดตั้งเลย',()=>{ s.autoRun=true; s.unavail=''; s.unavailMsg=''; run('ookla_install'); },'primary','download')));
   if(showCli) kids.push(h('div.row',{style:'margin-top:10px'},h('span.grow',null,h('code',{style:'user-select:all'},P.cli)),btn('คัดลอกคำสั่ง',()=>copyText(P.cli),'small')));
   if(P.t==='web') kids.push(h('div.bar',{style:'margin-top:10px'},btn('เปิด '+P.n+' ในเบราว์เซอร์',()=>send({cmd:'openext',id:s.prov}),'primary','globe')));
   else if(P.link) kids.push(h('div.bar',{style:'margin-top:10px'},btn('เปิดหน้าโปรแกรม',()=>send({cmd:'openext',id:P.link}),'','globe')));
@@ -738,7 +741,8 @@ function speedView(){
     s.st==='err'?h('div.note.warn',{style:'margin-top:14px;text-align:left'},h('div',null,s.err),h('div.bar',{style:'margin-top:10px'},btn('ลองอีกครั้ง',()=>{ s.st='idle'; render(); },'small'),btn('เปิด Speedtest.net แทน',()=>send({cmd:'openext',id:'speedtest'}),'small','globe'))):null);
   const tile=(t,ref,u)=>h('div.tile',null,h('small',null,t),h('div',{style:'font-size:26px;font-weight:700'},ref,u?h('span',{style:'font-size:13px;color:var(--muted);margin-left:4px'},u):null));
   const P0=SPD_PROV[s.prov]||SPD_PROV.cf;
-  if(P0.t!=='app'||s.unavail===s.prov){ setTimeout(()=>{ state.spdRefs=null; },0); return [providerPicker(),providerInfo()]; }
+  if(s.prov==='ookla'&&s.have==null&&!s.checking&&s.st!=='run'){ s.checking=true; setTimeout(()=>run('ookla_check'),0); }
+  if(P0.t!=='app'||s.unavail===s.prov||(s.prov==='ookla'&&s.have===false)){ setTimeout(()=>{ state.spdRefs=null; },0); return [providerPicker(),providerInfo()]; }
   const out=[providerPicker(),providerInfo(),hero,h('div.grid',{style:'margin-top:16px'},tile('ดาวน์โหลด',R.tDown,'Mbps'),tile('อัปโหลด',R.tUp,'Mbps'),tile('ปิง (ตอนเน็ตว่าง)',R.tPing),tile('jitter',R.tJit),tile('ปิงตอนโหลดหนัก',R.tLoad))];
   if(s.st==='done'){
     if(s.server) out.push(h('div',{style:'color:var(--muted);margin-top:8px'},'วัดผ่านเซิร์ฟเวอร์: '+s.server));
@@ -828,7 +832,7 @@ function settingsView(){
       row('shield','ความถี่ตรวจของ "ต่อเน็ตอัตโนมัติ"','ถี่ขึ้นหายหลุดเร็วขึ้น แต่ใช้ทรัพยากรมากขึ้นเล็กน้อย',ivSel)),
     h('div.note.info',null,'เมื่อมีฟีเจอร์เบื้องหลังเปิดอยู่ (ต่อเน็ตอัตโนมัติ, บันทึกคุณภาพเน็ต, โปรไฟล์ตามโปรแกรม) การกดปิดหน้าต่างจะย่อไปอยู่ที่ถาดระบบแทน คลิกขวาที่ไอคอนเพื่อเปิดหรือออกจากโปรแกรม'),
     h('h2',null,'ข้อมูลโปรแกรม'),h('div.list',null,
-      row('file','เวอร์ชัน','WiFi Booster Pro 4.4.1 (คอม)'+(P.portable==='1'?' · แบบพกพา เก็บข้อมูลในโฟลเดอร์ Data ข้างโปรแกรม':''),h("span.badge",null,"4.4.1")),
+      row('file','เวอร์ชัน','WiFi Booster Pro 4.4.2 (คอม)'+(P.portable==='1'?' · แบบพกพา เก็บข้อมูลในโฟลเดอร์ Data ข้างโปรแกรม':''),h("span.badge",null,"4.4.2")),
       row('file','โฟลเดอร์ไฟล์สำรอง','ค่า registry เดิมที่สำรองไว้ก่อนปรับแต่ง',btn('เปิด',()=>run('backupdir'),'small')))
   ];
 }
@@ -1021,7 +1025,8 @@ function onLine(line){
     else if(f[0]==='tick'){ s.phase=f[1]; s.now=+f[2]; s.pc=+f[3]; if(f[1]==='down') s.down=+f[2]; if(f[1]==='up') s.up=+f[2]; }
     else if(f[0]==='result'){ s.st='done'; s.down=+f[1]; s.up=+f[2]; s.ping=+f[3]; s.jit=+f[4]; s.loaded=+f[5]; s.grade=f[6]; s.now=0; run('speed_hist'); }
     else if(f[0]==='server'){ s.server=f[1]; }
-    else if(f[0]==='unavail'){ s.st='idle'; s.unavail=f[1]; s.unavailMsg=f[2]||''; render(); }
+    else if(f[0]==='have'){ s.have=f[2]==='1'; s.checking=false; if(s.have){ s.unavail=''; s.unavailMsg=''; if(s.autoRun){ s.autoRun=false; s.st='run'; s.phase='ping'; s.now=0; s.pc=0; s.down=s.up=s.ping=s.jit=s.loaded=null; run('speed_test',s.mode,'ookla'); } } render(); }
+    else if(f[0]==='unavail'){ s.autoRun=false; s.have=false; s.st='idle'; s.unavail=f[1]; s.unavailMsg=f[2]||''; render(); }
     else if(f[0]==='error'){ s.st='err'; s.err=f[1]; }
     if(state.page==='speed') speedPaint(); }
   else if(type==='SPDH'){ const s=state.spd; if(!s.histFresh){ s.hist=[]; s.histFresh=true; setTimeout(()=>{ s.histFresh=false; if(state.page==='speed'&&s.st!=='run') render(); },400); } s.hist.push({t:f[0],d:+f[1],u:+f[2],p:+f[3],j:+f[4]}); }
