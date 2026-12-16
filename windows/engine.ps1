@@ -283,7 +283,7 @@ function Install-Ookla {
         $tmp = Join-Path ([IO.Path]::GetTempPath()) 'WiFiBoosterPro-ookla.zip'
         Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
         Invoke-WebRequest -Uri 'https://install.speedtest.net/app/cli/ookla-speedtest-1.2.0-win64.zip' -OutFile $tmp -UseBasicParsing -Headers @{ 'User-Agent' = 'WiFiBoosterPro' } -TimeoutSec 120 -ErrorAction Stop
-        Log '… กำลังแตกไฟล์และตรวจลายเซ็น'
+        Log '… กำลังแตกไฟล์และตรวจไฟล์'
         Add-Type -AssemblyName System.IO.Compression.FileSystem
         New-Item -ItemType Directory -Path $dir -Force | Out-Null
         $zip = [IO.Compression.ZipFile]::OpenRead($tmp)
@@ -293,42 +293,175 @@ function Install-Ookla {
             [IO.Compression.ZipFileExtensions]::ExtractToFile($e, (Join-Path $dir 'speedtest.exe'), $true)
         } finally { $zip.Dispose() }
         Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
-        $sig = Get-AuthenticodeSignature -LiteralPath (Join-Path $dir 'speedtest.exe')
-        if ("" + $sig.Status -ne 'Valid') { Remove-Item -LiteralPath (Join-Path $dir 'speedtest.exe') -Force -ErrorAction SilentlyContinue; throw ('ลายเซ็นของไฟล์ไม่ผ่าน (' + $sig.Status + ') จึงไม่ใช้งาน') }
+        # ไฟล์ของ Ookla ไม่มีลายเซ็นดิจิทัล จึงตรวจแทนว่ามาจาก https ของ Ookla เอง ขนาดสมเหตุสมผล และรัน --version แล้วตอบว่า Speedtest by Ookla
+        $fe = Join-Path $dir 'speedtest.exe'
+        if ((Get-Item -LiteralPath $fe).Length -gt 30MB) { Remove-Item -LiteralPath $fe -Force -ErrorAction SilentlyContinue; throw 'ไฟล์ที่โหลดมีขนาดผิดปกติ จึงไม่ใช้งาน' }
+        $vv = (& $fe --version 2>&1 | Out-String)
+        if ($vv -notmatch 'Speedtest by Ookla') { Remove-Item -LiteralPath $fe -Force -ErrorAction SilentlyContinue; throw 'ไฟล์ที่โหลดไม่ใช่ Speedtest CLI ของ Ookla จึงไม่ใช้งาน' }
         Log '✔ ติดตั้ง Ookla Speedtest CLI เรียบร้อย'
         return 'ok'
     } catch { Log ('⚠ วิธีโหลดตรง ไม่สำเร็จ: ' + $_.Exception.Message) }
+    $w = Winget-Install 'Ookla.Speedtest.CLI'
+    return $w
+}
+# ติดตั้งแพ็กเกจจาก winget (รหัสแพ็กเกจกำหนดตายตัวในโค้ด) โปรแกรมทำงานเป็นผู้ดูแลระบบ จึงลอง --scope machine ก่อน
+function Winget-Install([string]$id) {
     $wg = $null
     try { $wg = Get-Command 'winget.exe' -ErrorAction SilentlyContinue | Select-Object -First 1 } catch {}
     if (-not $wg) { Log '✘ ไม่พบ winget ในเครื่อง'; return 'nowinget' }
+    foreach ($scope in @('--scope machine', '')) {
+        try {
+            Log ('… ติดตั้ง ' + $id + ' ผ่าน winget')
+            $psi = New-Object Diagnostics.ProcessStartInfo
+            $psi.FileName = $wg.Source
+            $psi.Arguments = ('install -e --id ' + $id + ' --silent --accept-source-agreements --accept-package-agreements --disable-interactivity ' + $scope).Trim()
+            $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+            $pr = [Diagnostics.Process]::Start($psi)
+            $o = $pr.StandardOutput.ReadToEndAsync(); $er = $pr.StandardError.ReadToEndAsync()
+            if (-not $pr.WaitForExit(900000)) { try { $pr.Kill() } catch {}; Log '✘ winget ใช้เวลานานเกินไป'; return 'timeout' }
+            $txt = ("" + $o.Result + "`n" + $er.Result)
+            foreach ($l in ($txt -split "`r?`n" | Where-Object { $_ -match '\S' -and $_ -notmatch '^[\s\-\\|/█▒]+$' } | Select-Object -Last 3)) { Log ('   winget: ' + $l.Trim()) }
+            if ($pr.ExitCode -eq 0) { Refresh-Path; return 'ok' }
+            Log ('⚠ winget จบด้วยรหัส ' + $pr.ExitCode)
+        } catch { Log ('✘ เรียก winget ไม่ได้: ' + $_.Exception.Message); return 'fail' }
+    }
+    return 'fail'
+}
+function Refresh-Path {
+    try { $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') } catch {}
+}
+function Find-Iperf {
+    $cands = @()
+    try { $c = Get-Command 'iperf3.exe' -ErrorAction SilentlyContinue | Select-Object -First 1; if ($c) { $cands += $c.Source } } catch {}
+    $cands += (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\iperf3.exe'), (Join-Path $env:ProgramFiles 'WinGet\Links\iperf3.exe')
+    foreach ($root in @((Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages'), (Join-Path $env:ProgramFiles 'WinGet\Packages'))) {
+        try { foreach ($d in (Get-ChildItem -LiteralPath $root -Directory -Filter 'ar51an.iPerf3*' -ErrorAction SilentlyContinue)) { $cands += (Get-ChildItem -LiteralPath $d.FullName -Recurse -Filter 'iperf3.exe' -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName) } } catch {}
+    }
+    foreach ($c in $cands) {
+        if ($c -and (Test-Path -LiteralPath $c)) {
+            try { $v = (& $c --version 2>&1 | Out-String); if ($v -match 'iperf') { return $c } } catch {}
+        }
+    }
+    return ''
+}
+function Find-Fast {
+    Refresh-Path
+    $cands = @()
+    try { $c = Get-Command 'fast.cmd' -ErrorAction SilentlyContinue | Select-Object -First 1; if ($c) { $cands += $c.Source } } catch {}
+    $cands += (Join-Path $env:APPDATA 'npm\fast.cmd')
+    foreach ($c in $cands) { if ($c -and (Test-Path -LiteralPath $c)) { return $c } }
+    return ''
+}
+function Install-FastCli {
+    Refresh-Path
+    $node = $null
+    try { $node = Get-Command 'node.exe' -ErrorAction SilentlyContinue | Select-Object -First 1 } catch {}
+    if (-not $node) {
+        Log '… ไม่พบ Node.js กำลังติดตั้ง (ใช้เวลาหลายนาที)'
+        $r = Winget-Install 'OpenJS.NodeJS.LTS'
+        Refresh-Path
+        try { $node = Get-Command 'node.exe' -ErrorAction SilentlyContinue | Select-Object -First 1 } catch {}
+        if (-not $node) { return $r }
+    }
+    $npm = $null
+    try { $npm = Get-Command 'npm.cmd' -ErrorAction SilentlyContinue | Select-Object -First 1 } catch {}
+    if (-not $npm) { Log '✘ ไม่พบ npm'; return 'fail' }
     try {
-        Log '… ลองติดตั้งผ่าน winget'
+        Log '… กำลังติดตั้ง fast-cli (npm) อาจโหลด Chromium ด้วย ใช้เวลาหลายนาที'
         $psi = New-Object Diagnostics.ProcessStartInfo
-        $psi.FileName = $wg.Source
-        $psi.Arguments = 'install -e --id Ookla.Speedtest.CLI --silent --accept-source-agreements --accept-package-agreements --disable-interactivity'
+        $psi.FileName = $env:ComSpec
+        $psi.Arguments = '/c ""' + $npm.Source + '" install --global fast-cli"'
         $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
         $pr = [Diagnostics.Process]::Start($psi)
         $o = $pr.StandardOutput.ReadToEndAsync(); $er = $pr.StandardError.ReadToEndAsync()
-        if (-not $pr.WaitForExit(300000)) { try { $pr.Kill() } catch {}; Log '✘ winget ใช้เวลานานเกินไป'; return 'timeout' }
+        if (-not $pr.WaitForExit(900000)) { try { $pr.Kill() } catch {}; Log '✘ npm ใช้เวลานานเกินไป'; return 'timeout' }
         $txt = ("" + $o.Result + "`n" + $er.Result)
-        foreach ($l in ($txt -split "`r?`n" | Where-Object { $_ -match '\S' -and $_ -notmatch '^[\s\-\\|/█▒]+$' } | Select-Object -Last 4)) { Log ('   winget: ' + $l.Trim()) }
-        if ($pr.ExitCode -ne 0) { Log ('✘ winget จบด้วยรหัส ' + $pr.ExitCode) }
-    } catch { Log ('✘ เรียก winget ไม่ได้: ' + $_.Exception.Message); return 'fail' }
+        foreach ($l in ($txt -split "`r?`n" | Where-Object { $_ -match '\S' } | Select-Object -Last 3)) { Log ('   npm: ' + $l.Trim()) }
+        if ($pr.ExitCode -ne 0) { Log ('✘ npm จบด้วยรหัส ' + $pr.ExitCode); return 'fail' }
+    } catch { Log ('✘ เรียก npm ไม่ได้: ' + $_.Exception.Message); return 'fail' }
     return 'ok'
 }
-function Ookla-Check {
-    $x = Find-Ookla
-    Emit 'SPD' @('have', 'ookla', $(if ($x) { '1' } else { '0' }))
+function Tool-Find([string]$id) {
+    switch ($id) { 'ookla' { return (Find-Ookla) } 'fastcli' { return (Find-Fast) } 'iperf' { return (Find-Iperf) } default { return '' } }
 }
-function Ookla-Install {
-    if (Find-Ookla) { Emit 'SPD' @('have', 'ookla', '1'); return }
-    $r = Install-Ookla
-    if (Find-Ookla) { Log '✔ พร้อมใช้งาน Ookla Speedtest CLI แล้ว'; Emit 'SPD' @('have', 'ookla', '1') }
-    else {
-        $msg = if ($r -eq 'nowinget') { 'ติดตั้งให้อัตโนมัติไม่สำเร็จ (โหลดจากเว็บ Ookla ไม่ได้ และเครื่องไม่มี winget) ตรวจว่าเน็ตใช้ได้ หรือติดตั้งเองจากปุ่มด้านล่าง' } else { 'ติดตั้ง Ookla CLI ให้อัตโนมัติไม่สำเร็จ (ตรวจว่าเน็ตใช้ได้ หรือติดตั้งเองจากปุ่มด้านล่าง) ดูรายละเอียดในบันทึกการทำงาน' }
-        Log ('✘ ' + $msg)
-        Emit 'SPD' @('unavail', 'ookla', $msg)
+function Tool-Check([string]$id) {
+    if ($id -notmatch '^(ookla|fastcli|iperf)$') { return }
+    Emit 'SPD' @('have', $id, $(if (Tool-Find $id) { '1' } else { '0' }))
+}
+function Tool-Install([string]$id) {
+    if ($id -notmatch '^(ookla|fastcli|iperf)$') { return }
+    if (Tool-Find $id) { Emit 'SPD' @('have', $id, '1'); return }
+    $r = 'fail'
+    switch ($id) {
+        'ookla' { $r = Install-Ookla }
+        'iperf' { $r = Winget-Install 'ar51an.iPerf3' }
+        'fastcli' { $r = Install-FastCli }
     }
+    if (Tool-Find $id) { Log '✔ ติดตั้งเครื่องมือเรียบร้อย พร้อมใช้งานแล้ว'; Emit 'SPD' @('have', $id, '1') }
+    else {
+        $msg = if ($r -eq 'nowinget') { 'ติดตั้งให้อัตโนมัติไม่สำเร็จ (เครื่องไม่มี winget) ติดตั้งเองจากปุ่มด้านล่างแล้วกดตรวจอีกครั้ง' } else { 'ติดตั้งให้อัตโนมัติไม่สำเร็จ (ตรวจว่าเน็ตใช้ได้ หรือติดตั้งเองจากปุ่มด้านล่าง) ดูรายละเอียดในบันทึกการทำงาน' }
+        Log ('✘ ' + $msg)
+        Emit 'SPD' @('unavail', $id, $msg)
+    }
+}
+function Speed-FastCli {
+    $fast = Find-Fast
+    if (-not $fast) { Emit 'SPD' @('unavail', 'fastcli', 'ยังไม่ได้ติดตั้ง fast-cli'); return }
+    Emit 'SPD' @('phase', 'down', 0, 0)
+    try {
+        $psi = New-Object Diagnostics.ProcessStartInfo
+        $psi.FileName = $env:ComSpec
+        $psi.Arguments = '/c ""' + $fast + '" --upload --json"'
+        $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+        $pr = [Diagnostics.Process]::Start($psi)
+        $o = $pr.StandardOutput.ReadToEndAsync(); $er = $pr.StandardError.ReadToEndAsync()
+        if (-not $pr.WaitForExit(240000)) { try { $pr.Kill() } catch {}; Emit 'SPD' @('error', 'fast-cli ใช้เวลานานเกินไป'); return }
+        $m = [regex]::Match(("" + $o.Result), '\{[\s\S]*\}')
+        if (-not $m.Success) { Log ('✘ fast-cli ไม่ส่งผลลัพธ์: ' + ("" + $er.Result).Trim()); Emit 'SPD' @('error', 'fast-cli ทำงานไม่สำเร็จ (ตรวจว่าเน็ตใช้ได้ ดูรายละเอียดในบันทึกการทำงาน)'); return }
+        $j = $m.Value | ConvertFrom-Json
+        $conv = { param($v, $u) $x = [double]$v; switch -Regex ("" + $u) { '^Gb' { $x *= 1000 } '^Kb' { $x /= 1000 } '^b' { $x /= 1e6 } }; [Math]::Round($x, 1) }
+        $down = & $conv $j.downloadSpeed $j.downloadUnit
+        $up = if ($null -ne $j.uploadSpeed) { & $conv $j.uploadSpeed $j.uploadUnit } else { 0 }
+        $ping = if ($null -ne $j.latency) { [int][Math]::Round([double]$j.latency) } else { 0 }
+        $loaded = if ($null -ne $j.bufferBloat) { [int][Math]::Round([double]$j.bufferBloat) } else { -1 }
+        Speed-Finish $down $up $ping 0 $loaded
+    } catch { Emit 'SPD' @('error', 'fast-cli ทำงานไม่สำเร็จ: ' + $_.Exception.Message) }
+}
+function Speed-Iperf([string]$target) {
+    $parts = $target -split ':'
+    $h = if ($parts.Count -ge 2) { $parts[1] } else { '' }
+    $port = if ($parts.Count -ge 3) { $parts[2] } else { '5201' }
+    if ($h -notmatch '^[A-Za-z0-9]([A-Za-z0-9.-]{0,98}[A-Za-z0-9])?$' -or $port -notmatch '^\d{1,5}$' -or [int]$port -lt 1 -or [int]$port -gt 65535) { Emit 'SPD' @('error', 'ชื่อเซิร์ฟเวอร์หรือพอร์ต iperf ไม่ถูกต้อง (ใช้ตัวอักษร ตัวเลข จุด และขีดเท่านั้น)'); return }
+    $exe = Find-Iperf
+    if (-not $exe) { Emit 'SPD' @('unavail', 'iperf', 'ยังไม่ได้ติดตั้ง iperf3'); return }
+    Emit 'SPD' @('phase', 'ping', 0, 3)
+    $rt = @(); try { $pg = New-Object Net.NetworkInformation.Ping; for ($i = 0; $i -lt 4; $i++) { $r = $pg.Send($h, 1500); if ($r.Status -eq 'Success') { $rt += [int]$r.RoundtripTime } } } catch {}
+    $ping = if ($rt.Count) { [int][Math]::Round(($rt | Measure-Object -Average).Average) } else { 0 }
+    $jit = if ($rt.Count -gt 1) { $d = @(); for ($i = 1; $i -lt $rt.Count; $i++) { $d += [Math]::Abs($rt[$i] - $rt[$i - 1]) }; [int][Math]::Round(($d | Measure-Object -Average).Average) } else { 0 }
+    Emit 'SPD' @('ping', $ping, $jit, 'icmp')
+    $run = {
+        param($rev)
+        $psi = New-Object Diagnostics.ProcessStartInfo
+        $psi.FileName = $exe
+        $psi.Arguments = '-c ' + $h + ' -p ' + $port + ' -P 4 -t 6 -J' + $(if ($rev) { ' -R' } else { '' })
+        $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
+        $pr = [Diagnostics.Process]::Start($psi)
+        $o = $pr.StandardOutput.ReadToEndAsync(); $null = $pr.StandardError.ReadToEndAsync()
+        if (-not $pr.WaitForExit(45000)) { try { $pr.Kill() } catch {}; return @{ err = 'หมดเวลา' } }
+        try { $j = ("" + $o.Result) | ConvertFrom-Json } catch { return @{ err = 'อ่านผลไม่ได้' } }
+        if ($j.error) { return @{ err = ("" + $j.error) -replace '[^\x20-\x7E]', '' } }
+        $bps = if ($rev) { $j.end.sum_received.bits_per_second } else { $j.end.sum_sent.bits_per_second }
+        return @{ mbps = [Math]::Round([double]$bps / 1e6, 1) }
+    }
+    Emit 'SPD' @('phase', 'down', 0, 0)
+    $d = & $run $true
+    if ($d.err) { Emit 'SPD' @('error', 'iperf3 วัดดาวน์โหลดไม่สำเร็จ: ' + $d.err + ' (ลองเซิร์ฟเวอร์อื่นจากรายการที่ iperf.fr เพราะบางเซิร์ฟเวอร์เต็มหรือปิดอยู่)'); return }
+    Emit 'SPD' @('tick', 'down', $d.mbps, 100)
+    Emit 'SPD' @('phase', 'up', 0, 0)
+    $u = & $run $false
+    $upv = if ($u.err) { 0 } else { $u.mbps }
+    Emit 'SPD' @('server', $h)
+    Speed-Finish $d.mbps $upv $ping $jit -1
 }
 function Speed-Ookla([string]$mode) {
     $exe = Find-Ookla
@@ -371,6 +504,8 @@ function Speed-Ookla([string]$mode) {
 }
 function Speed-Test([string]$mode, [string]$provider) {
     if ($provider -eq 'ookla') { Speed-Ookla $mode; return }
+    if ($provider -eq 'fastcli') { Speed-FastCli; return }
+    if ($provider -like 'iperf:*') { Speed-Iperf $provider; return }
     $base = 'https://speed.cloudflare.com'
     $secs = if ($mode -eq 'saver') { 4 } else { 8 }
     $warm = if ($mode -eq 'saver') { 1.0 } else { 1.5 }
@@ -2466,8 +2601,8 @@ try {
         'info'      { $a = Get-TargetAdapter; if ($a) { Emit 'ADAPTER' @($a.InterfaceDescription, $a.Status, $(if (Test-IsLan $a) { 'lan' } else { 'wifi' })) } else { Emit 'ADAPTER' @('ไม่พบการ์ดเครือข่าย', '-', 'none') }; Send-Link }
         'upd_check' { Check-Update $a1 }
         'upd_install' { Upd-Install }
-        'ookla_check' { Ookla-Check }
-        'ookla_install' { Ookla-Install }
+        'tool_check' { Tool-Check $a1 }
+        'tool_install' { Tool-Install $a1 }
         'preflight' { Run-Preflight }
         'speed_test' { Speed-Test $a1 $a2 }
         'speed_hist' { Speed-Hist }

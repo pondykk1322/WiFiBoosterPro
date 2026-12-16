@@ -73,10 +73,10 @@ const ALL = [...QUICK,...RECOVER,...DNS,...DNSTOOLS,...DIAG,...BACKUP,...WINTOOL
   ['ip_check','search','ตรวจ IPv4'],['ip_scan','pulse','สแกนหา IP ว่าง'],['ip_auto','undo','กลับเป็นอัตโนมัติ'],
   ['hist_load','history','โหลดประวัติ'],['hist_clear','trash','ล้างประวัติ'],['phone_status','phone','ตรวจการเชื่อมต่อมือถือ'],['phone_install','download','ติดตั้งแอปบนมือถือ'],['phone_grant','shield','ให้สิทธิ์แอปบนมือถือ'],['phone_all','check','ตั้งค่ามือถือ'],['phone_launch','phone','เปิดแอปบนมือถือ'],
   ['tw_apply','sliders','ใช้การปรับแต่ง'],['tw_revert','undo','ยกเลิกการปรับแต่ง'],['drv_set','chip','ตั้งค่าการ์ด'],['drv_rec','chip','ตั้งค่าการ์ดตามที่แนะนำ'],['drv_reset','undo','คืนค่าการ์ด']];
-ALL.push(['ookla_install','download','ติดตั้ง Ookla Speedtest CLI'],['ookla_check','search','ตรวจ Ookla CLI'],['lan_info','plug','ตรวจสาย LAN'],['upd_install','download','ดาวน์โหลดอัปเดต'],['speed_test','gauge','วัดความเร็วเน็ต'],['dev_scan','users','สแกนเครือข่าย']);
+ALL.push(['tool_install','download','ติดตั้งเครื่องมือวัดความเร็ว'],['tool_check','search','ตรวจเครื่องมือวัดความเร็ว'],['lan_info','plug','ตรวจสาย LAN'],['upd_install','download','ดาวน์โหลดอัปเดต'],['speed_test','gauge','วัดความเร็วเน็ต'],['dev_scan','users','สแกนเครือข่าย']);
 const nameOf = a => (ALL.find(x=>x[0]===a)||[0,0,'งาน'])[2];
-const NOOVERLAY = ['ookla_check','game_ping','speed_test','speed_hist','dev_scan','dev_vendor','dev_name','dev_list'];
-const SILENT = ['ookla_check','ookla_install','vpn_guifix','speed_test','dev_scan','dev_vendor','upd_install','speed_hist','dev_list','dev_name','vg_fetch','vg_add','ks_off','ks_status','ks_recover','vpn_dnsleak','vpn_geo','vpn_ping','vpn_env','vpn_list','vpn_del','link_get','link_set','upd_check','preflight','rules_load','rules_save','rules_pref','hist_load','mon_pref','info','tweaks','tw_status','checks','caps','drv_load','prof_load','wd_pref','game_list','phone_status','ip_precheck'];
+const NOOVERLAY = ['tool_check','game_ping','speed_test','speed_hist','dev_scan','dev_vendor','dev_name','dev_list'];
+const SILENT = ['tool_check','tool_install','vpn_guifix','speed_test','dev_scan','dev_vendor','upd_install','speed_hist','dev_list','dev_name','vg_fetch','vg_add','ks_off','ks_status','ks_recover','vpn_dnsleak','vpn_geo','vpn_ping','vpn_env','vpn_list','vpn_del','link_get','link_set','upd_check','preflight','rules_load','rules_save','rules_pref','hist_load','mon_pref','info','tweaks','tw_status','checks','caps','drv_load','prof_load','wd_pref','game_list','phone_status','ip_precheck'];
 const SHOW_RESULT = ['quick','balanced','game','stable','save','allsafe','restartwifi','tw_apply','tw_revert','drv_set','drv_rec','drv_reset','revertall','dns_doh','ip_static','ip_auto','ip_all','phone_install','phone_grant','phone_all','phone_launch','phone_status','ip_precheck','lan_info'];
 
 /* ---------- เช็คว่าทำสิ่งนั้นได้ในเครื่องนี้ไหม (null = ได้) ---------- */
@@ -106,7 +106,7 @@ function run(action,a1,a2){
   if(action==='hist_load'){ state.hist=[]; state.hsum=null; }
   if(action==='game_ping'){ state.gping={}; state.gsum=null; state.gpid=a1; }
   if(action==='ip_precheck'||action==='ip_static') state.ipchk=null;
-  state.curArg=a1||''; if((!SILENT.includes(action)||action==='ookla_install')&&!NOOVERLAY.includes(action)) showProgress(action);
+  state.curArg=a1||''; if((!SILENT.includes(action)||action==='tool_install')&&!NOOVERLAY.includes(action)) showProgress(action);
   paintBusy(); drawerHead();
   send({cmd:'run',action,a1:a1||'',a2:a2||''});
 }
@@ -694,9 +694,9 @@ const SPD_PROV={
   cf:{n:'Cloudflare',t:'app',why:'วัดในแอปโดยตรง ใช้ speed.cloudflare.com ถ้าเซิร์ฟเวอร์หลักปฏิเสธ (403) แอปจะสลับไปใช้เซิร์ฟเวอร์สำรองให้อัตโนมัติ มีปิงตอนเน็ตว่าง jitter และปิงตอนโหลดหนักครบ'},
   waveform:{n:'Waveform Bufferbloat',t:'web',why:'Waveform วัดความหน่วงตอนโหลดหนัก (bufferbloat) ในเบราว์เซอร์ของเขา ฝังหรืออ่านผลมาใส่เกจไม่ได้ จึงเปิดในเบราว์เซอร์ให้แทน (ในแอปมีเกรดความหน่วงขณะโหลดจากสาย Cloudflare ให้เทียบอยู่แล้ว)'},
   testmy:{n:'TestMy.net',t:'web',why:'TestMy.net วัดและบันทึกผลบนเว็บของเขา ฝังหรืออ่านผลมาใส่เกจไม่ได้ จึงเปิดในเบราว์เซอร์ให้แทน'},
-  ookla:{n:'Ookla Speedtest CLI',t:'app',cli:'winget install Ookla.Speedtest.CLI',why:'ใช้ตัว speedtest.exe ของ Ookla ในเครื่องคุณ แอปจะเรียกให้เองแล้วใส่ผลในเกจ ถ้ายังไม่มีในเครื่อง กดปุ่ม "ติดตั้งเลย" แอปจะดาวน์โหลดจากเว็บ Ookla ติดตั้งให้ แล้ววัดต่อทันที การรันจะยอมรับข้อตกลงของ Ookla ในนามคุณ'},
-  fastcli:{n:'fast-cli',t:'cli',cli:'npx fast-cli --upload',link:'fastcli',why:'fast-cli เป็นโปรแกรมบรรทัดคำสั่งที่ต้องมี Node.js และรันใน Terminal ของคุณเอง แอปจึงรันแทนให้ไม่ได้ คัดลอกคำสั่งด้านล่างไปรันใน PowerShell'},
-  iperf:{n:'iperf3',t:'cli',cli:'iperf3 -c <เซิร์ฟเวอร์จากรายการ> -p 5201 -P 4 -R',link:'iperf',why:'iperf3 วัดความเร็วไปยังเซิร์ฟเวอร์ iperf ที่คุณเลือกเอง (ใช้กับเน็ตในบ้านหรือเซิร์ฟเวอร์ของคุณ) ต้องติดตั้ง iperf3 และรันใน Terminal แอปจึงรันแทนให้ไม่ได้ เลือกเซิร์ฟเวอร์จากรายการบนเว็บ iperf.fr แล้วใช้คำสั่งด้านล่าง'}
+  ookla:{n:'Ookla Speedtest CLI',t:'app',tool:1,cli:'winget install Ookla.Speedtest.CLI',why:'ใช้ตัว speedtest.exe ของ Ookla ในเครื่องคุณ แอปจะเรียกให้เองแล้วใส่ผลในเกจ ถ้ายังไม่มีในเครื่อง กดปุ่ม "ติดตั้งเลย" แอปจะดาวน์โหลดจากเว็บ Ookla ติดตั้งให้ แล้ววัดต่อทันที การรันจะยอมรับข้อตกลงของ Ookla ในนามคุณ'},
+  fastcli:{n:'fast-cli',t:'app',tool:1,cli:'npm install --global fast-cli',link:'fastcli',why:'fast-cli ใช้ระบบของ Fast.com (Netflix) วัดผ่าน Node.js แอปรันให้แล้วใส่ผลในเกจ มีปิงตอนโหลดหนักด้วย ถ้ายังไม่มีในเครื่อง กดปุ่ม "ติดตั้งเลย" แอปจะติดตั้ง Node.js และ fast-cli ให้ (โหลดข้อมูลรวมราว 200 MB ใช้เวลาหลายนาที) แล้ววัดต่อทันที'},
+  iperf:{n:'iperf3',t:'app',tool:1,cli:'winget install ar51an.iPerf3',link:'iperf',why:'iperf3 วัดความเร็วไปยังเซิร์ฟเวอร์ iperf ที่คุณเลือกเอง (ใช้กับเน็ตในบ้านหรือเซิร์ฟเวอร์ของคุณ) ใส่ชื่อเซิร์ฟเวอร์ด้านล่าง หาเซิร์ฟเวอร์ได้จากรายการที่ iperf.fr ถ้ายังไม่มีโปรแกรมในเครื่อง กดปุ่ม "ติดตั้งเลย" แอปจะติดตั้งให้แล้ววัดต่อทันที'}
 };
 function copyText(t){ try{ navigator.clipboard.writeText(t).then(()=>toast('คัดลอกแล้ว'),()=>toast('คัดลอกไม่ได้ ลองเลือกข้อความแล้วกด Ctrl+C','warn')); }catch(e){ toast('คัดลอกไม่ได้ ลองเลือกข้อความแล้วกด Ctrl+C','warn'); } }
 function providerPicker(){
@@ -707,19 +707,25 @@ function providerPicker(){
   });
   return h('div.panel',{style:'margin-bottom:16px'},h('h2',{style:'margin-top:0'},'เลือกสายวัด'),out);
 }
+const toolOf=id=>(SPD_PROV[id]||{}).tool;
+const provArg=()=>{ const s=state.spd; if(s.prov==='iperf'){ return 'iperf:'+(store.get('spd.ihost')||'iperf.he.net')+':'+(store.get('spd.iport')||'5201'); } return s.prov==='ookla'||s.prov==='fastcli'?s.prov:'cf'; };
+const startSpeed=()=>{ const s=state.spd; s.st='run'; s.phase=s.prov==='iperf'?'ping':'ping'; s.now=0; s.pc=0; s.down=s.up=s.ping=s.jit=s.loaded=null; s.grade=''; s.err=''; s.unavail=''; s.unavailMsg=''; s.server=''; render(); run('speed_test',s.mode,provArg()); };
+const installTool=id=>{ const s=state.spd; const go=()=>{ s.autoRun=true; s.unavail=''; s.unavailMsg=''; run('tool_install',id); }; if(id==='fastcli'){ confirmBox('ติดตั้ง Node.js และ fast-cli','จะโหลดและติดตั้ง Node.js กับ fast-cli ให้ รวมราว 200 MB ใช้เวลาหลายนาที ต้องมีอินเทอร์เน็ต ดำเนินการต่อไหม','ติดตั้งเลย').then(ok=>{ if(ok) go(); }); } else go(); };
 function providerInfo(){
   const s=state.spd, P=SPD_PROV[s.prov]||SPD_PROV.cf;
   const kids=[h('div',null,P.why)];
-  const showCli=P.cli&&(P.t!=='app'||s.unavail===s.prov||s.have===false);
-  const needInst=s.prov==='ookla'&&(s.have===false||s.unavail===s.prov);
-  if(needInst){ kids.unshift(h('div',{style:'font-weight:600;margin-bottom:6px'},'ยังไม่ได้ติดตั้ง Ookla Speedtest CLI ในเครื่องนี้')); }
+  const hv=(s.have||{})[s.prov];
+  const showCli=P.cli&&(P.t!=='app'||s.unavail===s.prov||hv===false);
+  const needInst=!!P.tool&&(hv===false||s.unavail===s.prov);
+  if(needInst){ kids.unshift(h('div',{style:'font-weight:600;margin-bottom:6px'},'ยังไม่ได้ติดตั้ง '+P.n+' ในเครื่องนี้')); }
   else if(s.unavail===s.prov) kids.unshift(h('div',{style:'font-weight:600;margin-bottom:6px'},'ยังรันในแอปไม่ได้: ไม่พบโปรแกรมนี้ในเครื่อง'));
-  if(s.prov==='ookla'&&s.unavailMsg) kids.splice(1,0,h('div',{style:'margin-bottom:6px'},s.unavailMsg));
-  if(needInst) kids.push(h('div.bar',{style:'margin-top:12px'},btn(s.unavailMsg?'ลองติดตั้งอีกครั้ง':'ติดตั้งเลย',()=>{ s.autoRun=true; s.unavail=''; s.unavailMsg=''; run('ookla_install'); },'primary','download')));
+  if(P.tool&&s.unavailMsg) kids.splice(1,0,h('div',{style:'margin-bottom:6px'},s.unavailMsg));
+  if(needInst) kids.push(h('div.bar',{style:'margin-top:12px'},btn(s.unavailMsg?'ลองติดตั้งอีกครั้ง':'ติดตั้งเลย',()=>installTool(s.prov),'primary','download')));
+  if(s.prov==='iperf'&&!needInst){ const mkIn=(key,def,ph,w)=>{ const i=h('input',{type:'text',value:store.get(key)||def,placeholder:ph,style:'padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--text);width:'+w}); i.addEventListener('input',()=>{ const v=i.value.trim(); if(/^[A-Za-z0-9.-]{0,60}$/.test(v)) store.set(key,v); }); return i; }; kids.push(h('div.bar',{style:'margin-top:12px;gap:8px;flex-wrap:wrap'},h('span',null,'เซิร์ฟเวอร์'),mkIn('spd.ihost','iperf.he.net','iperf.he.net','240px'),h('span',null,'พอร์ต'),mkIn('spd.iport','5201','5201','90px'))); }
   if(showCli) kids.push(h('div.row',{style:'margin-top:10px'},h('span.grow',null,h('code',{style:'user-select:all'},P.cli)),btn('คัดลอกคำสั่ง',()=>copyText(P.cli),'small')));
   if(P.t==='web') kids.push(h('div.bar',{style:'margin-top:10px'},btn('เปิด '+P.n+' ในเบราว์เซอร์',()=>send({cmd:'openext',id:s.prov}),'primary','globe')));
   else if(P.link) kids.push(h('div.bar',{style:'margin-top:10px'},btn('เปิดหน้าโปรแกรม',()=>send({cmd:'openext',id:P.link}),'','globe')));
-  else if(s.prov==='ookla') kids.push(h('div.bar',{style:'margin-top:10px'},btn('เปิดหน้าดาวน์โหลด Ookla CLI',()=>send({cmd:'openext',id:'ooklacli'}),'','globe')));
+  else if(s.prov==='ookla'&&needInst) kids.push(h('div.bar',{style:'margin-top:10px'},btn('เปิดหน้าดาวน์โหลด Ookla CLI',()=>send({cmd:'openext',id:'ooklacli'}),'','globe')));
   return h('div.note.info',{style:'margin-bottom:16px'},h('div',{style:'width:100%'},kids));
 }
 function speedView(){
@@ -737,12 +743,13 @@ function speedView(){
   const mode=dropdown([['normal','วัดปกติ (ราว 25 วินาที)'],['saver','ประหยัดข้อมูล (ราว 15 วินาที)']],s.mode,v=>{s.mode=v;store.set('spd.mode',v)},'โหมดวัด');
   const hero=h('div.panel',{style:'text-align:center;padding:26px 20px'},gwrap,
     h('div',{style:'height:6px;background:var(--meterbg);border-radius:6px;overflow:hidden;max-width:420px;margin:6px auto 16px'},bar),
-    h('div.bar',{style:'justify-content:center;gap:12px'},btn(run_?'กำลังวัด…':(s.st==='done'?'วัดอีกครั้ง':'เริ่มวัดความเร็ว'),()=>{ if(run_) return; s.st='run'; s.phase='ping'; s.now=0; s.pc=0; s.down=s.up=s.ping=s.jit=s.loaded=null; s.grade=''; s.err=''; s.unavail=''; s.server=''; render(); run('speed_test',s.mode,s.prov==='ookla'?'ookla':'cf'); },'primary','gauge'),mode),
+    h('div.bar',{style:'justify-content:center;gap:12px'},btn(run_?'กำลังวัด…':(s.st==='done'?'วัดอีกครั้ง':'เริ่มวัดความเร็ว'),()=>{ if(run_) return; startSpeed(); },'primary','gauge'),mode),
     s.st==='err'?h('div.note.warn',{style:'margin-top:14px;text-align:left'},h('div',null,s.err),h('div.bar',{style:'margin-top:10px'},btn('ลองอีกครั้ง',()=>{ s.st='idle'; render(); },'small'),btn('เปิด Speedtest.net แทน',()=>send({cmd:'openext',id:'speedtest'}),'small','globe'))):null);
   const tile=(t,ref,u)=>h('div.tile',null,h('small',null,t),h('div',{style:'font-size:26px;font-weight:700'},ref,u?h('span',{style:'font-size:13px;color:var(--muted);margin-left:4px'},u):null));
   const P0=SPD_PROV[s.prov]||SPD_PROV.cf;
-  if(s.prov==='ookla'&&s.have==null&&!s.checking&&s.st!=='run'){ s.checking=true; setTimeout(()=>run('ookla_check'),0); }
-  if(P0.t!=='app'||s.unavail===s.prov||(s.prov==='ookla'&&s.have===false)){ setTimeout(()=>{ state.spdRefs=null; },0); return [providerPicker(),providerInfo()]; }
+  s.have=s.have||{};
+  if(P0.tool&&s.have[s.prov]==null&&!s.checking&&s.st!=='run'){ s.checking=true; const pid=s.prov; setTimeout(()=>run('tool_check',pid),0); }
+  if(P0.t!=='app'||s.unavail===s.prov||(P0.tool&&s.have[s.prov]===false)){ setTimeout(()=>{ state.spdRefs=null; },0); return [providerPicker(),providerInfo()]; }
   const out=[providerPicker(),providerInfo(),hero,h('div.grid',{style:'margin-top:16px'},tile('ดาวน์โหลด',R.tDown,'Mbps'),tile('อัปโหลด',R.tUp,'Mbps'),tile('ปิง (ตอนเน็ตว่าง)',R.tPing),tile('jitter',R.tJit),tile('ปิงตอนโหลดหนัก',R.tLoad))];
   if(s.st==='done'){
     if(s.server) out.push(h('div',{style:'color:var(--muted);margin-top:8px'},'วัดผ่านเซิร์ฟเวอร์: '+s.server));
@@ -832,7 +839,7 @@ function settingsView(){
       row('shield','ความถี่ตรวจของ "ต่อเน็ตอัตโนมัติ"','ถี่ขึ้นหายหลุดเร็วขึ้น แต่ใช้ทรัพยากรมากขึ้นเล็กน้อย',ivSel)),
     h('div.note.info',null,'เมื่อมีฟีเจอร์เบื้องหลังเปิดอยู่ (ต่อเน็ตอัตโนมัติ, บันทึกคุณภาพเน็ต, โปรไฟล์ตามโปรแกรม) การกดปิดหน้าต่างจะย่อไปอยู่ที่ถาดระบบแทน คลิกขวาที่ไอคอนเพื่อเปิดหรือออกจากโปรแกรม'),
     h('h2',null,'ข้อมูลโปรแกรม'),h('div.list',null,
-      row('file','เวอร์ชัน','WiFi Booster Pro 4.4.2 (คอม)'+(P.portable==='1'?' · แบบพกพา เก็บข้อมูลในโฟลเดอร์ Data ข้างโปรแกรม':''),h("span.badge",null,"4.4.2")),
+      row('file','เวอร์ชัน','WiFi Booster Pro 4.4.3 (คอม)'+(P.portable==='1'?' · แบบพกพา เก็บข้อมูลในโฟลเดอร์ Data ข้างโปรแกรม':''),h("span.badge",null,"4.4.3")),
       row('file','โฟลเดอร์ไฟล์สำรอง','ค่า registry เดิมที่สำรองไว้ก่อนปรับแต่ง',btn('เปิด',()=>run('backupdir'),'small')))
   ];
 }
@@ -1025,8 +1032,8 @@ function onLine(line){
     else if(f[0]==='tick'){ s.phase=f[1]; s.now=+f[2]; s.pc=+f[3]; if(f[1]==='down') s.down=+f[2]; if(f[1]==='up') s.up=+f[2]; }
     else if(f[0]==='result'){ s.st='done'; s.down=+f[1]; s.up=+f[2]; s.ping=+f[3]; s.jit=+f[4]; s.loaded=+f[5]; s.grade=f[6]; s.now=0; run('speed_hist'); }
     else if(f[0]==='server'){ s.server=f[1]; }
-    else if(f[0]==='have'){ s.have=f[2]==='1'; s.checking=false; if(s.have){ s.unavail=''; s.unavailMsg=''; if(s.autoRun){ s.autoRun=false; s.st='run'; s.phase='ping'; s.now=0; s.pc=0; s.down=s.up=s.ping=s.jit=s.loaded=null; run('speed_test',s.mode,'ookla'); } } render(); }
-    else if(f[0]==='unavail'){ s.autoRun=false; s.have=false; s.st='idle'; s.unavail=f[1]; s.unavailMsg=f[2]||''; render(); }
+    else if(f[0]==='have'){ s.have=s.have||{}; s.have[f[1]]=f[2]==='1'; s.checking=false; if(s.have[f[1]]&&f[1]===s.prov){ s.unavail=''; s.unavailMsg=''; if(s.autoRun){ s.autoRun=false; startSpeed(); return; } } render(); }
+    else if(f[0]==='unavail'){ s.autoRun=false; s.have=s.have||{}; s.have[f[1]]=false; s.checking=false; s.st='idle'; s.unavail=f[1]; s.unavailMsg=f[2]||''; render(); }
     else if(f[0]==='error'){ s.st='err'; s.err=f[1]; }
     if(state.page==='speed') speedPaint(); }
   else if(type==='SPDH'){ const s=state.spd; if(!s.histFresh){ s.hist=[]; s.histFresh=true; setTimeout(()=>{ s.histFresh=false; if(state.page==='speed'&&s.st!=='run') render(); },400); } s.hist.push({t:f[0],d:+f[1],u:+f[2],p:+f[3],j:+f[4]}); }
