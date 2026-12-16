@@ -270,6 +270,7 @@ using System.Text;
 public class WbConn { public uint Pid; public uint State; public string La; public int Lp; public string Ra; public int Rp; public long DIn; public long DOut; public long TIn; public long TOut; }
 public static class WbNet
 {
+    public static uint LastSetRc, LastGetRc; public static int Seen, Good;
     [StructLayout(LayoutKind.Sequential)] struct Row { public uint state, la, lp, ra, rp; }
     [DllImport("iphlpapi.dll")] static extern uint GetExtendedTcpTable(IntPtr t, ref int size, bool order, int af, int cls, uint res);
     [DllImport("iphlpapi.dll")] static extern uint SetPerTcpConnectionEStats(ref Row r, int type, byte[] rw, uint v, uint sz, uint off);
@@ -283,7 +284,7 @@ public static class WbNet
     public static string PathOf(uint pid)
     {
         string p;
-        if (paths.TryGetValue(pid, out p)) return p;
+        lock (paths) { if (paths.TryGetValue(pid, out p)) return p; }
         p = "";
         if (pid > 4)
         {
@@ -294,8 +295,17 @@ public static class WbNet
                 finally { CloseHandle(h); }
             }
         }
-        paths[pid] = p;
+        lock (paths) { paths[pid] = p; }
         return p;
+    }
+
+    [DllImport("iphlpapi.dll")] static extern uint GetExtendedUdpTable(IntPtr t, ref int size, bool order, int af, int cls, uint res);
+    public static void Seed()
+    {
+        int size = 0; GetExtendedTcpTable(IntPtr.Zero, ref size, false, 2, 5, 0);
+        if (size > 0) { IntPtr buf = Marshal.AllocHGlobal(size + 64); try { if (GetExtendedTcpTable(buf, ref size, false, 2, 5, 0) == 0) { int n = Marshal.ReadInt32(buf); for (int i = 0; i < n; i++) { IntPtr p = new IntPtr(buf.ToInt64() + 4 + i * 24); uint lp = (uint)Marshal.ReadInt32(p, 8), rp = (uint)Marshal.ReadInt32(p, 16), pid = (uint)Marshal.ReadInt32(p, 20); WbDiv.SeedPort(6, Port(lp), Port(rp), pid); } } } finally { Marshal.FreeHGlobal(buf); } }
+        size = 0; GetExtendedUdpTable(IntPtr.Zero, ref size, false, 2, 1, 0);
+        if (size > 0) { IntPtr buf = Marshal.AllocHGlobal(size + 64); try { if (GetExtendedUdpTable(buf, ref size, false, 2, 1, 0) == 0) { int n = Marshal.ReadInt32(buf); for (int i = 0; i < n; i++) { IntPtr p = new IntPtr(buf.ToInt64() + 4 + i * 12); uint lp = (uint)Marshal.ReadInt32(p, 4), pid = (uint)Marshal.ReadInt32(p, 8); WbDiv.SeedPort(17, Port(lp), 0, pid); } } } finally { Marshal.FreeHGlobal(buf); } }
     }
     static int Port(uint p) { return (int)(((p & 0xFF) << 8) | ((p >> 8) & 0xFF)); }
     public static List<WbConn> Poll()
@@ -305,7 +315,7 @@ public static class WbNet
         GetExtendedTcpTable(IntPtr.Zero, ref size, false, 2, 5, 0);
         if (size <= 0) return res;
         IntPtr buf = Marshal.AllocHGlobal(size + 64);
-        IntPtr rod = Marshal.AllocHGlobal(256);
+        IntPtr rod = Marshal.AllocHGlobal(256); Seen = 0; Good = 0;
         HashSet<string> seen = new HashSet<string>();
         HashSet<uint> pids = new HashSet<uint>();
         try
@@ -323,11 +333,12 @@ public static class WbNet
                 if (r.state == 2 || r.state == 12 || r.ra == 0) continue;
                 string key = r.la + ":" + r.lp + "-" + r.ra + ":" + r.rp;
                 seen.Add(key);
-                if (!enabled.Contains(key)) { try { SetPerTcpConnectionEStats(ref r, 1, new byte[] { 1 }, 0, 1, 0); } catch (Exception) { } enabled.Add(key); }
-                for (int z = 0; z < 32; z++) Marshal.WriteInt64(rod, z * 8, 0);
+                if (!enabled.Contains(key)) { try { LastSetRc = SetPerTcpConnectionEStats(ref r, 1, new byte[] { 1 }, 0, 1, 0); } catch (Exception) { } enabled.Add(key); }
+                Seen++; for (int z = 0; z < 32; z++) Marshal.WriteInt64(rod, z * 8, 0);
                 uint rc;
-                try { rc = GetPerTcpConnectionEStats(ref r, 1, IntPtr.Zero, 0, 0, IntPtr.Zero, 0, 0, rod, 0, 256); } catch (Exception) { continue; }
-                if (rc != 0) continue;
+                try { rc = GetPerTcpConnectionEStats(ref r, 1, IntPtr.Zero, 0, 0, IntPtr.Zero, 0, 0, rod, 0, 88); } catch (Exception) { continue; }
+                if (rc != 0) { LastGetRc = rc; continue; }
+                Good++;
                 long dout = Marshal.ReadInt64(rod, 0), din = Marshal.ReadInt64(rod, 16);
                 long[] pv;
                 long ddin, ddout;
@@ -347,9 +358,224 @@ public static class WbNet
         foreach (string k in prev.Keys) if (!seen.Contains(k)) gone.Add(k);
         foreach (string k in gone) { prev.Remove(k); enabled.Remove(k); }
         List<uint> gp = new List<uint>();
-        foreach (uint k in paths.Keys) if (!pids.Contains(k)) gp.Add(k);
-        foreach (uint k in gp) paths.Remove(k);
+        lock (paths) { foreach (uint k in paths.Keys) if (!pids.Contains(k)) gp.Add(k); }
+        lock (paths) { foreach (uint k in gp) paths.Remove(k); }
         return res;
+    }
+}
+public class WbFlowInfo { public string Path; public string Proto; public int Lp; public int Rp; public string La; public string Ra; public long In; public long Out; public long PIn; public long POut; public double RIn; public double ROut; public long Last; public uint Pid; }
+public class WbApp { public string Path; public long In; public long Out; public long PIn; public long POut; public double RIn; public double ROut; public HashSet<uint> Pids = new HashSet<uint>(); public int Flows; public long Last; }
+class WbPkt { public byte[] Data; public int Len; public byte[] Addr; }
+class WbBucket
+{
+    public double Rate; public double Tokens; public long Ticks; public Queue<WbPkt> Q = new Queue<WbPkt>(); public long QBytes;
+}
+public static class WbDiv
+{
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool SetDllDirectory(string p);
+    [DllImport("WinDivert.dll", CallingConvention = CallingConvention.Cdecl, CharSet = CharSet.Ansi, SetLastError = true)] static extern IntPtr WinDivertOpen(string filter, int layer, short priority, ulong flags);
+    [DllImport("WinDivert.dll", CallingConvention = CallingConvention.Cdecl, SetLastError = true)] static extern bool WinDivertRecv(IntPtr h, byte[] pkt, uint len, out uint recvLen, byte[] addr);
+    [DllImport("WinDivert.dll", CallingConvention = CallingConvention.Cdecl, SetLastError = true)] static extern bool WinDivertSend(IntPtr h, byte[] pkt, uint len, out uint sendLen, byte[] addr);
+    [DllImport("WinDivert.dll", CallingConvention = CallingConvention.Cdecl)] static extern bool WinDivertClose(IntPtr h);
+
+    static IntPtr hFlow = IntPtr.Zero, hNet = IntPtr.Zero;
+    static volatile bool run;
+    static readonly object L = new object();
+    static Dictionary<string, uint> flows = new Dictionary<string, uint>();      // proto|lp|rp -> pid
+    static Dictionary<string, uint> portPid = new Dictionary<string, uint>();    // proto|lp -> pid
+    static Dictionary<string, WbFlowInfo> conns = new Dictionary<string, WbFlowInfo>();
+    static Dictionary<string, WbApp> apps = new Dictionary<string, WbApp>();
+    static Dictionary<string, WbBucket> bIn = new Dictionary<string, WbBucket>(), bOut = new Dictionary<string, WbBucket>();
+    static HashSet<string> blocked = new HashSet<string>();
+    static Dictionary<string, double> capIn = new Dictionary<string, double>(), capOut = new Dictionary<string, double>();
+    public static string Error = "";
+    public static long Dropped, Passed;
+    static Thread tRecv, tFlow, tRel;
+
+    public static bool Start(string dir)
+    {
+        try
+        {
+            SetDllDirectory(dir);
+            hFlow = WinDivertOpen("true", 2, 0, 5);
+            if (hFlow == IntPtr.Zero || hFlow == new IntPtr(-1)) { Error = "เปิดตัวดักแพ็กเก็ตไม่ได้ (รหัส " + Marshal.GetLastWin32Error() + ")"; hFlow = IntPtr.Zero; return false; }
+            hNet = WinDivertOpen("!loopback and (tcp or udp)", 0, 0, 0);
+            if (hNet == IntPtr.Zero || hNet == new IntPtr(-1)) { Error = "เปิดตัวดักแพ็กเก็ตไม่ได้ (รหัส " + Marshal.GetLastWin32Error() + ")"; hNet = IntPtr.Zero; WinDivertClose(hFlow); hFlow = IntPtr.Zero; return false; }
+        }
+        catch (Exception ex) { Error = "โหลด WinDivert ไม่ได้: " + ex.Message; return false; }
+        run = true;
+        tFlow = new Thread(FlowLoop); tFlow.IsBackground = true; tFlow.Start();
+        tRecv = new Thread(NetLoop); tRecv.IsBackground = true; tRecv.Priority = ThreadPriority.AboveNormal; tRecv.Start();
+        tRel = new Thread(RelLoop); tRel.IsBackground = true; tRel.Start();
+        return true;
+    }
+    public static void Stop()
+    {
+        run = false;
+        if (hNet != IntPtr.Zero) { WinDivertClose(hNet); hNet = IntPtr.Zero; }
+        if (hFlow != IntPtr.Zero) { WinDivertClose(hFlow); hFlow = IntPtr.Zero; }
+        lock (L) { foreach (WbBucket b in bIn.Values) Flush(b); foreach (WbBucket b in bOut.Values) Flush(b); }
+    }
+    static void Flush(WbBucket b) { }
+
+    static void FlowLoop()
+    {
+        byte[] addr = new byte[80]; uint n;
+        while (run)
+        {
+            if (!WinDivertRecv(hFlow, null, 0, out n, addr)) { if (!run) break; Thread.Sleep(50); continue; }
+            int ev = addr[1];
+            uint pid = BitConverter.ToUInt32(addr, 32);
+            int lp = BitConverter.ToUInt16(addr, 16 + 16 + 4 + 32);
+            int rp = BitConverter.ToUInt16(addr, 16 + 16 + 4 + 32 + 2);
+            int proto = addr[16 + 16 + 4 + 32 + 4];
+            string k = proto + "|" + lp + "|" + rp, kp = proto + "|" + lp;
+            lock (L)
+            {
+                if (ev == 1) { flows[k] = pid; portPid[kp] = pid; }
+                else if (ev == 2) { flows.Remove(k); if (portPid.ContainsKey(kp) && portPid[kp] == pid) portPid.Remove(kp); }
+            }
+        }
+    }
+    public static void SeedPort(int proto, int lp, int rp, uint pid)
+    {
+        lock (L) { if (rp > 0) flows[proto + "|" + lp + "|" + rp] = pid; else portPid[proto + "|" + lp] = pid; }
+    }
+    static string Ip(byte[] p, int off, bool v6)
+    {
+        if (!v6) return p[off] + "." + p[off + 1] + "." + p[off + 2] + "." + p[off + 3];
+        byte[] b = new byte[16]; Array.Copy(p, off, b, 0, 16); return new System.Net.IPAddress(b).ToString();
+    }
+    static void NetLoop()
+    {
+        byte[] buf = new byte[65600]; byte[] addr = new byte[80]; uint n, sent;
+        while (run)
+        {
+            if (!WinDivertRecv(hNet, buf, (uint)buf.Length, out n, addr)) { if (!run) break; Thread.Sleep(5); continue; }
+            bool pass = true; WbPkt held = null;
+            try
+            {
+                bool outb = (addr[2] & 0x02) != 0, v6 = (addr[2] & 0x10) != 0;
+                int ver = buf[0] >> 4; int ipLen, proto, srcOff, dstOff;
+                if (ver == 4) { ipLen = (buf[0] & 15) * 4; proto = buf[9]; srcOff = 12; dstOff = 16; v6 = false; }
+                else if (ver == 6) { ipLen = 40; proto = buf[6]; srcOff = 8; dstOff = 24; v6 = true; }
+                else goto send;
+                if ((proto == 6 || proto == 17) && n >= ipLen + 4)
+                {
+                    int sp = (buf[ipLen] << 8) | buf[ipLen + 1], dp = (buf[ipLen + 2] << 8) | buf[ipLen + 3];
+                    int lp = outb ? sp : dp, rp = outb ? dp : sp;
+                    string k = proto + "|" + lp + "|" + rp, kp = proto + "|" + lp;
+                    string path = null; uint pid = 0;
+                    lock (L)
+                    {
+                        if (flows.TryGetValue(k, out pid) || portPid.TryGetValue(kp, out pid))
+                        {
+                            path = WbNet.PathOf(pid);
+                            if (string.IsNullOrEmpty(path)) path = pid == 4 ? "system" : "pid:" + pid;
+                            string pk = path.ToLowerInvariant();
+                            WbApp a; if (!apps.TryGetValue(pk, out a)) { a = new WbApp(); a.Path = path; apps[pk] = a; }
+                            a.Pids.Add(pid); a.Last = Environment.TickCount;
+                            if (outb) a.Out += n; else a.In += n;
+                            string ck = k + "|" + pk; WbFlowInfo c;
+                            if (!conns.TryGetValue(ck, out c)) { c = new WbFlowInfo(); c.Path = path; c.Pid = pid; c.Proto = proto == 6 ? "TCP" : "UDP"; c.Lp = lp; c.Rp = rp; c.La = Ip(buf, outb ? srcOff : dstOff, v6); c.Ra = Ip(buf, outb ? dstOff : srcOff, v6); conns[ck] = c; }
+                            c.Last = Environment.TickCount; if (outb) c.Out += n; else c.In += n;
+                            if (blocked.Contains(pk)) { pass = false; Dropped++; }
+                            else
+                            {
+                                WbBucket b = null; Dictionary<string, WbBucket> d = outb ? bOut : bIn; Dictionary<string, double> cp = outb ? capOut : capIn; double rate;
+                                if (cp.TryGetValue(pk, out rate) && rate > 0)
+                                {
+                                    if (!d.TryGetValue(pk, out b)) { b = new WbBucket(); b.Tokens = rate * 0.1; b.Ticks = System.Diagnostics.Stopwatch.GetTimestamp(); d[pk] = b; }
+                                    b.Rate = rate; Refill(b);
+                                    if (b.Q.Count == 0 && b.Tokens >= n) b.Tokens -= n;
+                                    else if (b.QBytes + n <= Math.Max(rate * 0.6, 131072)) { held = new WbPkt(); held.Data = new byte[n]; Buffer.BlockCopy(buf, 0, held.Data, 0, (int)n); held.Len = (int)n; held.Addr = (byte[])addr.Clone(); b.Q.Enqueue(held); b.QBytes += n; pass = false; }
+                                    else { pass = false; Dropped++; }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            catch (Exception) { pass = true; }
+        send:
+            if (pass) { Passed++; WinDivertSend(hNet, buf, n, out sent, addr); }
+        }
+    }
+    static void Refill(WbBucket b)
+    {
+        long now = System.Diagnostics.Stopwatch.GetTimestamp(); double dt = (now - b.Ticks) / (double)System.Diagnostics.Stopwatch.Frequency; b.Ticks = now;
+        b.Tokens = Math.Min(b.Tokens + dt * b.Rate, Math.Max(b.Rate * 0.25, 65536));
+    }
+    static void RelLoop()
+    {
+        uint sent;
+        while (run)
+        {
+            Thread.Sleep(3);
+            List<WbPkt> go = new List<WbPkt>();
+            lock (L)
+            {
+                foreach (Dictionary<string, WbBucket> d in new Dictionary<string, WbBucket>[] { bIn, bOut })
+                    foreach (WbBucket b in d.Values)
+                    {
+                        if (b.Q.Count == 0) continue;
+                        Refill(b);
+                        while (b.Q.Count > 0 && b.Tokens >= b.Q.Peek().Len) { WbPkt p = b.Q.Dequeue(); b.Tokens -= p.Len; b.QBytes -= p.Len; go.Add(p); }
+                    }
+            }
+            foreach (WbPkt p in go) WinDivertSend(hNet, p.Data, (uint)p.Len, out sent, p.Addr);
+        }
+    }
+    /* ตั้งค่าจากฝั่ง PowerShell: path(ตัวเล็ก)|dlBytesPerSec|ulBytesPerSec|block(0/1) */
+    public static void SetRules(string[] lines)
+    {
+        lock (L)
+        {
+            blocked.Clear(); capIn.Clear(); capOut.Clear();
+            foreach (string s in lines)
+            {
+                string[] f = s.Split('|'); if (f.Length < 4) continue;
+                double dl, ul; double.TryParse(f[1], out dl); double.TryParse(f[2], out ul);
+                if (f[3] == "1") blocked.Add(f[0]);
+                if (dl > 0) capIn[f[0]] = dl; if (ul > 0) capOut[f[0]] = ul;
+            }
+            List<string> rm = new List<string>();
+            foreach (string k in bIn.Keys) if (!capIn.ContainsKey(k)) rm.Add(k); foreach (string k in rm) bIn.Remove(k);
+            rm.Clear(); foreach (string k in bOut.Keys) if (!capOut.ContainsKey(k)) rm.Add(k); foreach (string k in rm) bOut.Remove(k);
+        }
+    }
+    /* เรียกทุกวินาที: คืนรายการแอป "path|pids|rateIn|rateOut|flows|totIn|totOut" */
+    public static List<string> Tick(double dt)
+    {
+        List<string> res = new List<string>(); int now = Environment.TickCount;
+        lock (L)
+        {
+            List<string> dead = new List<string>();
+            foreach (KeyValuePair<string, WbApp> kv in apps)
+            {
+                WbApp a = kv.Value; a.RIn = (a.In - a.PIn) / dt; a.ROut = (a.Out - a.POut) / dt; a.PIn = a.In; a.POut = a.Out;
+                if (now - a.Last > 15000 && a.RIn < 1 && a.ROut < 1) { dead.Add(kv.Key); continue; }
+                res.Add(a.Path + "|" + string.Join(",", new List<uint>(a.Pids).ConvertAll(x => x.ToString()).ToArray()) + "|" + (long)a.RIn + "|" + (long)a.ROut + "|" + a.Flows + "|" + a.In + "|" + a.Out);
+            }
+            foreach (string k in dead) apps.Remove(k);
+            Dictionary<string, int> fc = new Dictionary<string, int>();
+            List<string> dc = new List<string>();
+            foreach (KeyValuePair<string, WbFlowInfo> kv in conns)
+            {
+                WbFlowInfo c = kv.Value; c.RIn = (c.In - c.PIn) / dt; c.ROut = (c.Out - c.POut) / dt; c.PIn = c.In; c.POut = c.Out;
+                if (now - c.Last > 12000) { dc.Add(kv.Key); continue; }
+                string pk = c.Path.ToLowerInvariant(); int x; fc.TryGetValue(pk, out x); fc[pk] = x + 1;
+            }
+            foreach (string k in dc) conns.Remove(k);
+            for (int i = 0; i < res.Count; i++) { string[] f = res[i].Split('|'); int x; fc.TryGetValue(f[0].ToLowerInvariant(), out x); f[4] = x.ToString(); res[i] = string.Join("|", f); }
+        }
+        return res;
+    }
+    public static List<WbFlowInfo> Conns(string path)
+    {
+        List<WbFlowInfo> r = new List<WbFlowInfo>(); string pk = path.ToLowerInvariant();
+        lock (L) { foreach (WbFlowInfo c in conns.Values) if (c.Path.ToLowerInvariant() == pk) r.Add(c); }
+        return r;
     }
 }
 '@
@@ -392,7 +618,7 @@ function Nt-SaveUsage($u) {
 }
 function Nt-Clean($o) {
     $kind = if ("" + $o.kind -eq 'net') { 'net' } else { 'app' }
-    $r = [ordered]@{ kind = $kind; id = ''; name = ''; path = ''; ulOn = $false; ulKB = 0; prio = 'normal'; block = $false; qOn = $false; qMB = 0; qAct = 'notify'; qPeriod = 'none'; ip = ''; port = 0; proto = 'any'; act = 'block' }
+    $r = [ordered]@{ kind = $kind; id = ''; name = ''; path = ''; ulOn = $false; ulKB = 0; dlOn = $false; dlKB = 0; prio = 'normal'; block = $false; qOn = $false; qMB = 0; qAct = 'notify'; qPeriod = 'none'; ip = ''; port = 0; proto = 'any'; act = 'block' }
     if ($kind -eq 'app') {
         $p = "" + $o.path
         if ($p -notmatch '^[A-Za-z]:\\[^<>"|?*\r\n]{1,240}\.exe$' -or -not (Test-Path -LiteralPath $p -PathType Leaf)) { Log '✘ ไม่พบไฟล์โปรแกรมที่ระบุ'; return $null }
@@ -416,6 +642,9 @@ function Nt-Clean($o) {
     $kb = 0; try { $kb = [int]$o.ulKB } catch {}
     $r.ulKB = [Math]::Max(0, [Math]::Min(1048576, $kb))
     if ($r.ulOn -and $r.ulKB -lt 1) { $r.ulOn = $false }
+    $r.dlOn = [bool]$o.dlOn
+    $dk = 0; try { $dk = [int]$o.dlKB } catch {}
+    $r.dlKB = [Math]::Max(0, [Math]::Min(1048576, $dk)); if ($r.dlOn -and $r.dlKB -lt 1) { $r.dlOn = $false }
     $pr = ("" + $o.prio).ToLower(); if ($pr -eq 'critical') { $pr = 'high' }; $r.prio = if ($pr -in 'low', 'normal', 'high') { $pr } else { 'normal' }
     $r.block = [bool]$o.block
     if ($kind -eq 'app') {
@@ -455,8 +684,9 @@ function Nt-Apply($r, [bool]$quotaBlocked) {
         } catch { Log ('✘ สร้างกฎบล็อกไม่สำเร็จ: ' + $_.Exception.Message); $errs = $true }
         return (-not $errs)
     }
-    $limit = [bool]$r.ulOn -and ([int]$r.ulKB -gt 0)
-    $capKB = if ($limit) { [int]$r.ulKB } elseif (($r.prio -eq 'low') -and -not $isNet) { 2048 } else { 0 }
+    $divOk = $env:WB_HOME -and (Test-Path -LiteralPath (Join-Path $env:WB_HOME 'WinDivert.dll'))
+    $limit = [bool]$r.ulOn -and ([int]$r.ulKB -gt 0) -and -not $divOk
+    $capKB = if ($limit) { [int]$r.ulKB } elseif (($r.prio -eq 'low') -and -not $isNet -and -not $divOk) { 2048 } else { 0 }
     $dscp = switch ("" + $r.prio) { 'low' { 8 } 'high' { 46 } default { -1 } }
     $limit = $capKB -gt 0
     if ($limit -or $dscp -ge 0) {
@@ -493,7 +723,7 @@ function Nt-RuleSet([string]$json) {
     $rules = @(Nt-Load | Where-Object { "" + $_.id -ne $r.id })
     $u = Nt-LoadUsage; $qb = $false; if ($u[$r.id]) { $qb = [bool]$u[$r.id].blocked }
     if (-not $r.qOn -and $qb) { $qb = $false; $u[$r.id].blocked = $false; Nt-SaveUsage $u }
-    $isDefault = (-not $r.ulOn) -and ($r.prio -eq 'normal') -and (-not $r.block) -and (-not $r.qOn) -and ($r.kind -eq 'app')
+    $isDefault = (-not $r.ulOn) -and (-not $r.dlOn) -and ($r.prio -eq 'normal') -and (-not $r.block) -and (-not $r.qOn) -and ($r.kind -eq 'app')
     if ($isDefault) { Nt-Remove $r.id; Log ('✔ ล้างกฎของ ' + $r.name) }
     else {
         $rules += [pscustomobject]$r
@@ -547,7 +777,14 @@ function Nt-Icon([string]$path) {
 }
 function Run-Traffic {
     try { Add-Type -TypeDefinition $global:NtCs -ErrorAction Stop } catch { if (-not ([System.Management.Automation.PSTypeName]'WbNet').Type) { Emit 'NTERR' @('เริ่มตัวอ่านทราฟฟิกไม่ได้: ' + $_.Exception.Message); return } }
-    Log '🛰 ตัวอ่านทราฟฟิกเริ่มทำงาน (นับเฉพาะ TCP แบบ IPv4)'
+    $div = $false
+    if ($env:WB_HOME -and (Test-Path -LiteralPath (Join-Path $env:WB_HOME 'WinDivert.dll')) -and (Test-Path -LiteralPath (Join-Path $env:WB_HOME 'WinDivert64.sys'))) {
+        $div = [WbDiv]::Start($env:WB_HOME)
+        if (-not $div) { Emit 'NTERR' @([WbDiv]::Error) }
+    }
+    Emit 'NTMODE' @($(if ($div) { 'div' } else { 'estats' }))
+    if ($div) { Log '🛰 โหมดเต็ม: ดักแพ็กเก็ตด้วย WinDivert (TCP/UDP/IPv6 จำกัดได้ทั้งดาวน์โหลดและอัปโหลด)' } else { Log '🛰 โหมดพื้นฐาน: อ่านได้เฉพาะ TCP แบบ IPv4 (ไม่มี WinDivert)' }
+    $peak = @(2500000.0, 2500000.0); $lastRate = @{}; $lastApps = @{}
     $icons = @{}; $cum = @{}; $rules = @(Nt-Load); $rulesTime = [datetime]::MinValue; $usage = Nt-LoadUsage; $dirty = $false; $tick = 0
     $selFile = Join-Path $global:DataRoot 'traffic-sel.txt'; $resetFile = Join-Path $global:DataRoot 'traffic-reset.txt'
     $procCache = @{}; $last = [Diagnostics.Stopwatch]::StartNew()
@@ -561,7 +798,12 @@ function Run-Traffic {
                 Remove-Item -LiteralPath $resetFile -Force -ErrorAction SilentlyContinue
             }
             $sel = ''; if (Test-Path -LiteralPath $selFile) { try { $sel = (Get-Content -LiteralPath $selFile -Raw -Encoding UTF8).Trim() } catch {} }
-            $conns = [WbNet]::Poll()
+            $conns = @()
+            if (-not $div) { $conns = [WbNet]::Poll() }
+            if ((-not $div) -and ([WbNet]::Seen -gt 0) -and ([WbNet]::Good -eq 0)) {
+                $why = switch ([WbNet]::LastSetRc) { 5 { 'ไม่มีสิทธิ์ผู้ดูแลระบบ (ปิดโปรแกรมแล้วเปิดด้วย Run as administrator)' } 0 { 'Windows ไม่ให้อ่านสถิติรายการเชื่อมต่อ (รหัส ' + [WbNet]::LastGetRc + ')' } default { 'เปิดการนับทราฟฟิกไม่ได้ (รหัส ' + [WbNet]::LastSetRc + ')' } }
+                Emit 'NTERR' @('อ่านทราฟฟิกไม่ได้: ' + $why)
+            }
             if (($tick % 3) -eq 1) {
                 $procCache = @{}
                 foreach ($pr in [Diagnostics.Process]::GetProcesses()) {
@@ -584,10 +826,41 @@ function Run-Traffic {
                 [void]$a.pids.Add($c.Pid); $a.din += $c.DIn; $a.dout += $c.DOut; $a.n++
                 $totDl += $c.DIn; $totUl += $c.DOut
             }
+            if ($div) {
+                if (($tick % 5) -eq 1) { [WbNet]::Seed() }
+                $high = $false
+                foreach ($r in $rules) { if (("" + $r.kind) -eq 'app' -and ("" + $r.prio) -eq 'high' -and $lastRate.ContainsKey(("" + $r.path).ToLower())) { $lr = $lastRate[("" + $r.path).ToLower()]; if (($lr[0] + $lr[1]) -gt 30000) { $high = $true } } }
+                $rl = New-Object 'System.Collections.Generic.List[string]'; $ruled = @{}
+                foreach ($r in $rules) {
+                    if (("" + $r.kind) -ne 'app') { continue }
+                    $k = ("" + $r.path).ToLower(); $ruled[$k] = $true
+                    $id = "" + $r.id; $qb = $usage.ContainsKey($id) -and $usage[$id].blocked
+                    $dl = 0.0; $ul = 0.0
+                    if ($r.dlOn -and [int]$r.dlKB -gt 0) { $dl = [double]$r.dlKB * 1024 }
+                    if ($r.ulOn -and [int]$r.ulKB -gt 0) { $ul = [double]$r.ulKB * 1024 }
+                    if ($r.prio -eq 'low') { $f = if ($high) { 0.10 } else { 0.30 }; if ($dl -le 0) { $dl = [Math]::Max(262144.0, $peak[0] * $f) }; if ($ul -le 0) { $ul = [Math]::Max(262144.0, $peak[1] * $f) } }
+                    elseif ($high -and $r.prio -ne 'high') { if ($dl -le 0) { $dl = $peak[0] * 0.7 }; if ($ul -le 0) { $ul = $peak[1] * 0.7 } }
+                    $rl.Add($k + '|' + [long]$dl + '|' + [long]$ul + '|' + $(if ($r.block -or $qb) { 1 } else { 0 }))
+                }
+                if ($high) { foreach ($k in $lastApps.Keys) { if (-not $ruled.ContainsKey($k) -and -not $lastApps[$k]) { $rl.Add($k + '|' + [long]($peak[0] * 0.7) + '|' + [long]($peak[1] * 0.7) + '|0') } } }
+                [WbDiv]::SetRules($rl.ToArray())
+                foreach ($ln in [WbDiv]::Tick($dt)) {
+                    $f = $ln.Split('|'); $pp = $f[0]; $key = $pp.ToLower()
+                    $nm = if ($pp -eq 'system') { 'System' } elseif ($pp -like 'pid:*') { 'PID ' + $pp.Substring(4) } else { [IO.Path]::GetFileName($pp) }
+                    $hs = New-Object 'System.Collections.Generic.HashSet[uint32]'; foreach ($x in ($f[1] -split ',')) { if ($x) { [void]$hs.Add([uint32]$x) } }
+                    $ri = [double]$f[2]; $ro = [double]$f[3]
+                    $agg[$key] = @{ path = $(if ($pp -like 'pid:*' -or $pp -eq 'system') { '' } else { $pp }); name = $nm; pids = $hs; din = [long]($ri * $dt); dout = [long]($ro * $dt); n = [int]$f[4]; app = 0 }
+                    $totDl += $ri; $totUl += $ro
+                }
+                $totDl = $totDl * $dt; $totUl = $totUl * $dt
+                $peak[0] = [Math]::Max([Math]::Max(2500000.0, $peak[0] * 0.998), $totDl / $dt); $peak[1] = [Math]::Max([Math]::Max(2500000.0, $peak[1] * 0.998), $totUl / $dt)
+            }
             foreach ($k in $procCache.Keys) {
                 if (-not $agg.ContainsKey($k)) { $e = $procCache[$k]; $agg[$k] = @{ path = $e.path; name = $e.name; pids = $e.pids; din = 0L; dout = 0L; n = 0; app = $e.app } }
                 else { $agg[$k].app = $procCache[$k].app }
             }
+            $lastRate = @{}; $lastApps = @{}
+            foreach ($k in $agg.Keys) { $lastRate[$k] = @([double]$agg[$k].din / $dt, [double]$agg[$k].dout / $dt); $lastApps[$k] = [bool](Nt-IsProtected $agg[$k].path $agg[$k].name) -or (-not $agg[$k].path) }
             Emit 'NTT' @([int][DateTimeOffset]::UtcNow.ToUnixTimeSeconds(), [long]($totDl / $dt), [long]($totUl / $dt))
             foreach ($key in $agg.Keys) {
                 $a = $agg[$key]
@@ -614,7 +887,10 @@ function Run-Traffic {
                     }
                 }
             }
-            if ($sel) {
+            if ($sel -and $div) {
+                foreach ($c in [WbDiv]::Conns($sel)) { Emit 'NTC' @($sel, $c.Pid, $c.Proto, $c.La, $c.Lp, $c.Ra, $c.Rp, 5, [long]$c.RIn, [long]$c.ROut, $c.In, $c.Out) }
+            }
+            if ($sel -and -not $div) {
                 $sk = $sel.ToLower(); $pidsSel = @{}
                 foreach ($c in $conns) {
                     $p = [WbNet]::PathOf($c.Pid)

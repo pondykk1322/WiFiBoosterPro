@@ -1,5 +1,20 @@
 /* พจนานุกรม English สำหรับ common/i18n.js (สร้างจากตารางแปลของโปรแกรม) */
 window.__EN={
+"จำกัดความเร็วดาวน์โหลดรายแอปใช้ได้ในโหมดเต็ม (ต้องมีตัวดักแพ็กเก็ต WinDivert ในโฟลเดอร์โปรแกรม)": "Per-app download limits work in Full mode (the WinDivert packet driver must be in the program folder)",
+"โหมดเต็ม": "Full mode",
+"โหมดพื้นฐาน": "Basic mode",
+"จำกัดดาวน์โหลด": "Download limit",
+"แสดงโปรแกรมที่เปิดอยู่เหมือน Task Manager (ป้าย “ห้ามปรับ” = โปรแกรมระบบ ปรับไม่ได้) · โหมดเต็มใช้ตัวดักแพ็กเก็ต WinDivert นับและจำกัดได้ทั้ง TCP/UDP/IPv6 ทั้งดาวน์โหลดและอัปโหลด · ต่ำ (Low) = เหลือประมาณ 30% ของความเร็วเน็ต (เหลือ 10% เมื่อมีแอประดับสูงกำลังใช้งาน) · ปกติ = ไม่จำกัด แต่ถูกลดเหลือ 70% เมื่อมีแอประดับสูงใช้เน็ตอยู่ · สูง (High) = ไม่จำกัดและได้ความเร็วก่อน · การจำกัดทำงานเมื่อโปรแกรมนี้เปิดอยู่เท่านั้น (ปิดโปรแกรมแล้วกลับเป็นปกติ)": "Shows running programs like Task Manager (the “Do not modify” tag marks system programs) · Full mode uses the WinDivert packet driver to count and limit TCP/UDP/IPv6, both download and upload · Low = about 30% of your link speed (10% while a High app is busy) · Normal = unlimited, but cut to 70% while a High app is using the internet · High = unlimited and served first · Limits only work while this app is running (closing it returns everything to normal)",
+"🛰 โหมดเต็ม: ดักแพ็กเก็ตด้วย WinDivert (TCP/UDP/IPv6 จำกัดได้ทั้งดาวน์โหลดและอัปโหลด)": "🛰 Full mode: packets captured with WinDivert (TCP/UDP/IPv6, download and upload limits)",
+"🛰 โหมดพื้นฐาน: อ่านได้เฉพาะ TCP แบบ IPv4 (ไม่มี WinDivert)": "🛰 Basic mode: IPv4 TCP only (WinDivert not available)",
+
+"คุมเน็ตรายโปรแกรม": "Per-app network control",
+"ดูว่าโปรแกรมไหนใช้เน็ตอยู่ ปรับความสำคัญ จำกัดอัปโหลด บล็อก และตั้งโควตาข้อมูล": "See which programs use the internet; set priority, limit upload, block and set data quotas",
+"ไม่มีสิทธิ์ผู้ดูแลระบบ (ปิดโปรแกรมแล้วเปิดด้วย Run as administrator)": "No administrator rights (close the app and reopen it with Run as administrator)",
+"Windows ไม่ให้อ่านสถิติรายการเชื่อมต่อ (รหัส": "Windows refused to give connection statistics (code",
+"เปิดการนับทราฟฟิกไม่ได้ (รหัส": "Could not enable traffic counting (code",
+"อ่านทราฟฟิกไม่ได้:": "Cannot read traffic:",
+
 "ห้ามปรับ": "Do not modify",
 "แสดงทุกโปรเซส": "Show all processes",
 "โปรแกรมระบบหรือสำคัญต่อเครื่อง ห้ามปรับเด็ดขาด โปรแกรมไม่ให้ตั้งกฎกับตัวนี้": "System or critical program — never modify. This app will not allow rules on it.",

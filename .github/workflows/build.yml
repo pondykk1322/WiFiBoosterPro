@@ -23,7 +23,7 @@ jobs:
         run: |
           L=windows/lib
           mkdir -p out
-          mcs -sdk:4.5 -codepage:65001 -target:winexe -platform:x64 -out:out/WiFiBoosterPro.exe \
+          mcs -sdk:4.5 -codepage:65001 -target:winexe -platform:x64 -out:out/WiFiBoosterPro.exe -win32manifest:windows/app.manifest \
             -r:$L/Microsoft.Web.WebView2.Core.dll -r:$L/Microsoft.Web.WebView2.WinForms.dll \
             -r:System.Windows.Forms.dll -r:System.Drawing.dll -r:System.Web.Extensions.dll \
             -resource:windows/engine.ps1,engine.ps1 -resource:windows/web/index.html,index.html \
