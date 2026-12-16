@@ -354,6 +354,16 @@ public static class WbNet
 }
 '@
 
+function Nt-IsProtected([string]$path, [string]$name) {
+    $n = ("" + $name).ToLower() -replace '\.exe$', ''
+    if ($n -in 'system','registry','smss','csrss','wininit','winlogon','services','lsass','lsaiso','svchost','dwm','fontdrvhost','explorer','sihost','ctfmon','taskhostw','runtimebroker','searchhost','startmenuexperiencehost','shellexperiencehost','textinputhost','securityhealthservice','securityhealthsystray','msmpeng','nissrv','mpdefendercoreservice','wudfhost','spoolsv','audiodg','lsm','conhost','wmiprvse','dllhost','sppsvc','wlanext','memory compression','wifiboosterpro-setup','wifiboosterpro','msedgewebview2') { return $true }
+    if (-not $path) { return $true }
+    $win = ("" + $env:SystemRoot).TrimEnd('\') + '\'
+    if ($path.StartsWith($win, [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    if ($path -like '*\Windows Defender\*' -or $path -like '*\WindowsApps\MicrosoftWindows*') { return $true }
+    if ($env:WB_HOME -and $path.StartsWith(($env:WB_HOME.TrimEnd('\') + '\'), [StringComparison]::OrdinalIgnoreCase)) { return $true }
+    return $false
+}
 function Nt-RulesFile { Join-Path $global:DataRoot 'traffic-rules.json' }
 function Nt-UsageFile { Join-Path $global:DataRoot 'traffic-usage.json' }
 function Nt-Hash([string]$s) {
@@ -386,10 +396,7 @@ function Nt-Clean($o) {
     if ($kind -eq 'app') {
         $p = "" + $o.path
         if ($p -notmatch '^[A-Za-z]:\\[^<>"|?*\r\n]{1,240}\.exe$' -or -not (Test-Path -LiteralPath $p -PathType Leaf)) { Log '✘ ไม่พบไฟล์โปรแกรมที่ระบุ'; return $null }
-        $win = ("" + $env:SystemRoot).TrimEnd('\') + '\'
-        $home_ = ("" + $env:WB_HOME).TrimEnd('\') + '\'
-        if ($p.StartsWith($win, [StringComparison]::OrdinalIgnoreCase)) { Log '✘ โปรแกรมของระบบ Windows ตั้งกฎไม่ได้ (ป้องกันไม่ให้เครื่องใช้งานไม่ได้)'; return $null }
-        if ($env:WB_HOME -and $p.StartsWith($home_, [StringComparison]::OrdinalIgnoreCase)) { Log '✘ ตั้งกฎกับตัวโปรแกรมนี้เองไม่ได้'; return $null }
+        if (Nt-IsProtected $p ([IO.Path]::GetFileName($p))) { Log '✘ โปรแกรมนี้เป็นของระบบหรือสำคัญต่อเครื่อง ห้ามปรับ (ป้องกันไม่ให้เครื่องใช้งานไม่ได้)'; return $null }
         $r.path = $p; $r.name = [IO.Path]::GetFileName($p); $r.id = 'a-' + (Nt-Hash $p.ToLower())
     } else {
         $ip = ("" + $o.ip).Trim(); $port = 0
@@ -409,7 +416,7 @@ function Nt-Clean($o) {
     $kb = 0; try { $kb = [int]$o.ulKB } catch {}
     $r.ulKB = [Math]::Max(0, [Math]::Min(1048576, $kb))
     if ($r.ulOn -and $r.ulKB -lt 1) { $r.ulOn = $false }
-    $pr = ("" + $o.prio).ToLower(); $r.prio = if ($pr -in 'low', 'normal', 'high', 'critical') { $pr } else { 'normal' }
+    $pr = ("" + $o.prio).ToLower(); if ($pr -eq 'critical') { $pr = 'high' }; $r.prio = if ($pr -in 'low', 'normal', 'high') { $pr } else { 'normal' }
     $r.block = [bool]$o.block
     if ($kind -eq 'app') {
         $r.qOn = [bool]$o.qOn
@@ -449,7 +456,9 @@ function Nt-Apply($r, [bool]$quotaBlocked) {
         return (-not $errs)
     }
     $limit = [bool]$r.ulOn -and ([int]$r.ulKB -gt 0)
-    $dscp = switch ("" + $r.prio) { 'low' { 8 } 'high' { 34 } 'critical' { 46 } default { -1 } }
+    $capKB = if ($limit) { [int]$r.ulKB } elseif (($r.prio -eq 'low') -and -not $isNet) { 2048 } else { 0 }
+    $dscp = switch ("" + $r.prio) { 'low' { 8 } 'high' { 46 } default { -1 } }
+    $limit = $capKB -gt 0
     if ($limit -or $dscp -ge 0) {
         try {
             $q = @{ Name = ('WBP-NT-' + $id); NetworkProfile = 'All' }
@@ -458,7 +467,7 @@ function Nt-Apply($r, [bool]$quotaBlocked) {
                 if ([int]$r.port -gt 0) { $q.IPDstPortMatchCondition = [int]$r.port }
                 $q.IPProtocolMatchCondition = $(switch ("" + $r.proto) { 'tcp' { 'TCP' } 'udp' { 'UDP' } default { 'Both' } })
             } else { $q.AppPathNameMatchCondition = $r.path }
-            if ($limit) { $q.ThrottleRateActionBitsPerSecond = [uint64]([int]$r.ulKB * 8192) }
+            if ($limit) { $q.ThrottleRateActionBitsPerSecond = [uint64]($capKB * 8192) }
             if ($dscp -ge 0) { $q.DSCPAction = $dscp }
             New-NetQosPolicy @q | Out-Null
         } catch { Log ('✘ สร้างนโยบาย QoS ไม่สำเร็จ: ' + $_.Exception.Message); $errs = $true }
@@ -541,7 +550,7 @@ function Run-Traffic {
     Log '🛰 ตัวอ่านทราฟฟิกเริ่มทำงาน (นับเฉพาะ TCP แบบ IPv4)'
     $icons = @{}; $cum = @{}; $rules = @(Nt-Load); $rulesTime = [datetime]::MinValue; $usage = Nt-LoadUsage; $dirty = $false; $tick = 0
     $selFile = Join-Path $global:DataRoot 'traffic-sel.txt'; $resetFile = Join-Path $global:DataRoot 'traffic-reset.txt'
-    $last = [Diagnostics.Stopwatch]::StartNew()
+    $procCache = @{}; $last = [Diagnostics.Stopwatch]::StartNew()
     while ($true) {
         $dt = [Math]::Max(0.2, $last.Elapsed.TotalSeconds); $last.Restart()
         $tick++
@@ -553,6 +562,19 @@ function Run-Traffic {
             }
             $sel = ''; if (Test-Path -LiteralPath $selFile) { try { $sel = (Get-Content -LiteralPath $selFile -Raw -Encoding UTF8).Trim() } catch {} }
             $conns = [WbNet]::Poll()
+            if (($tick % 3) -eq 1) {
+                $procCache = @{}
+                foreach ($pr in [Diagnostics.Process]::GetProcesses()) {
+                    try {
+                        $ppid = [uint32]$pr.Id; $pp = [WbNet]::PathOf($ppid)
+                        if (-not $pp) { continue }
+                        $app = 0; try { if ($pr.MainWindowHandle -ne [IntPtr]::Zero) { $app = 1 } } catch {}
+                        $k = $pp.ToLower(); $e = $procCache[$k]
+                        if (-not $e) { $e = @{ path = $pp; name = [IO.Path]::GetFileName($pp); pids = New-Object 'System.Collections.Generic.HashSet[uint32]'; app = 0 }; $procCache[$k] = $e }
+                        [void]$e.pids.Add($ppid); if ($app) { $e.app = 1 }
+                    } catch {} finally { $pr.Dispose() }
+                }
+            }
             $agg = @{}; $totDl = 0.0; $totUl = 0.0
             foreach ($c in $conns) {
                 $p = [WbNet]::PathOf($c.Pid)
@@ -562,13 +584,17 @@ function Run-Traffic {
                 [void]$a.pids.Add($c.Pid); $a.din += $c.DIn; $a.dout += $c.DOut; $a.n++
                 $totDl += $c.DIn; $totUl += $c.DOut
             }
+            foreach ($k in $procCache.Keys) {
+                if (-not $agg.ContainsKey($k)) { $e = $procCache[$k]; $agg[$k] = @{ path = $e.path; name = $e.name; pids = $e.pids; din = 0L; dout = 0L; n = 0; app = $e.app } }
+                else { $agg[$k].app = $procCache[$k].app }
+            }
             Emit 'NTT' @([int][DateTimeOffset]::UtcNow.ToUnixTimeSeconds(), [long]($totDl / $dt), [long]($totUl / $dt))
             foreach ($key in $agg.Keys) {
                 $a = $agg[$key]
                 if (-not $cum.ContainsKey($key)) { $cum[$key] = @(0L, 0L) }
                 $cum[$key][0] += $a.din; $cum[$key][1] += $a.dout
                 if ($a.path -and -not $icons.ContainsKey($key)) { $icons[$key] = $true; $b = Nt-Icon $a.path; if ($b) { Emit 'NTI' @($a.path, $b) } }
-                Emit 'NTP' @($a.path, $a.name, (($a.pids | Sort-Object) -join ','), [long]($a.din / $dt), [long]($a.dout / $dt), $a.n, $cum[$key][0], $cum[$key][1])
+                Emit 'NTP' @($a.path, $a.name, (($a.pids | Sort-Object) -join ','), [long]($a.din / $dt), [long]($a.dout / $dt), $a.n, $cum[$key][0], $cum[$key][1], $(if ($a.app) { 1 } else { 0 }), $(if (Nt-IsProtected $a.path $a.name) { 1 } else { 0 }))
                 # โควตา
                 if ($a.path) {
                     foreach ($r in $rules) {

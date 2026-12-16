@@ -1,5 +1,12 @@
 /* พจนานุกรม English สำหรับ common/i18n.js (สร้างจากตารางแปลของโปรแกรม) */
 window.__EN={
+"ห้ามปรับ": "Do not modify",
+"แสดงทุกโปรเซส": "Show all processes",
+"โปรแกรมระบบหรือสำคัญต่อเครื่อง ห้ามปรับเด็ดขาด โปรแกรมไม่ให้ตั้งกฎกับตัวนี้": "System or critical program — never modify. This app will not allow rules on it.",
+"✘ โปรแกรมนี้เป็นของระบบหรือสำคัญต่อเครื่อง ห้ามปรับ (ป้องกันไม่ให้เครื่องใช้งานไม่ได้)": "✘ This is a system or critical program — do not modify (keeps the PC usable)",
+"ยังไม่มีกฎ ตั้งค่าในตารางด้านบน": "No rules yet. Set them in the table above.",
+"แสดงโปรแกรมที่เปิดอยู่เหมือน Task Manager (ป้าย “ห้ามปรับ” = โปรแกรมระบบ ปรับไม่ได้) · ตัวเลขความเร็วนับเฉพาะ TCP แบบ IPv4 · ต่ำ (Low) = ลดความสำคัญและจำกัดอัปโหลดไว้ที่ 2 MB/s ไม่ให้ช้าเกินไป · สูง (High) = ติดป้ายสำคัญสูงสุด (DSCP) ให้เราเตอร์ที่รองรับจัดคิวให้ก่อน · Windows คุมความเร็วดาวน์โหลดรายแอปไม่ได้ จึงยังทำไม่ได้": "Shows running programs like Task Manager (the “Do not modify” tag marks system programs that cannot be changed) · Speeds count IPv4 TCP only · Low = lower priority and upload capped at 2 MB/s so it is never too slow · High = top-priority tag (DSCP) so a supporting router queues it first · Windows cannot control per-app download speed, so that is not available",
+
 "ต่ำ (Low)": "Low",
 "ปกติ (Normal)": "Normal",
 "สูง (High)": "High",
