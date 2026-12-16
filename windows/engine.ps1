@@ -264,6 +264,7 @@ function Speed-Finish($down, $up, $ping, $jit, $loaded) {
 # =====================================================================
 $global:NtCs = @'
 using System;
+using System.Threading;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
