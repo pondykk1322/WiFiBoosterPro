@@ -28,6 +28,7 @@ const PAGES = [
   ['driver','chip','ตั้งค่าการ์ด','ปรับได้ทุกตัวเลือกที่ไดรเวอร์ของการ์ดคุณมี'],
   ['profiles','bookmark','โปรไฟล์ Wi-Fi','จัดการเครือข่าย และให้โปรแกรมต่อใหม่เมื่อหลุด'],
   ['ipv4','hash','IPv4','ตรวจละเอียดก่อนตั้ง IP ทุกครั้ง'],
+  ['traffic','pulse','จัดการทราฟฟิก','ดูว่าแต่ละโปรแกรมใช้เน็ตเท่าไรแบบสด บล็อก จำกัดอัปโหลด ตั้งโควตา และดูปลายทางที่เชื่อมต่อ'],
   ['speed','gauge','ความเร็วเน็ต','วัดดาวน์โหลด อัปโหลด ปิง และดูว่าเน็ตหน่วงตอนมีคนโหลดหนักไหม'],
   ['devices','users','อุปกรณ์ในเครือข่าย','ดูว่ามีเครื่องไหนต่อ Wi-Fi/LAN เดียวกันอยู่บ้าง และเตือนเมื่อมีเครื่องใหม่'],
   ['health','check','ตรวจระบบ','เช็กว่าเครื่องพร้อมใช้โปรแกรมไหม พร้อมสร้างไฟล์รายงานปัญหาให้ส่งต่อได้'],
@@ -38,7 +39,7 @@ const PAGES = [
   ['tools','tool','เครื่องมือ','สำรอง คืนค่า และเครื่องมือของ Windows'],
   ['settings','gear','ตั้งค่า','ธีม การทำงานเบื้องหลัง และข้อมูลโปรแกรม']
 ];
-const NAVGROUPS = [['ใช้งาน',['quick']],['เครือข่าย',['dns','vpn','ipv4','profiles']],['ปรับแต่ง',['tweaks','driver','rules']],['ตรวจสอบ',['health','speed','devices','lan','diag','quality']],['อุปกรณ์',['phone']],['ระบบ',['tools','settings']]];
+const NAVGROUPS = [['ใช้งาน',['quick']],['เครือข่าย',['dns','vpn','ipv4','profiles']],['ปรับแต่ง',['tweaks','driver','rules']],['ตรวจสอบ',['health','speed','traffic','devices','lan','diag','quality']],['อุปกรณ์',['phone']],['ระบบ',['tools','settings']]];
 const MODES = [['balanced','สมดุล'],['game','เล่นเกม'],['stable','แก้หลุดบ่อย'],['save','ประหยัดเน็ต']];
 /* [action, icon, ชื่อ, คำอธิบาย, ข้อความยืนยัน(ถ้ามี)] */
 const QUICK = [
@@ -73,10 +74,10 @@ const ALL = [...QUICK,...RECOVER,...DNS,...DNSTOOLS,...DIAG,...BACKUP,...WINTOOL
   ['ip_check','search','ตรวจ IPv4'],['ip_scan','pulse','สแกนหา IP ว่าง'],['ip_auto','undo','กลับเป็นอัตโนมัติ'],
   ['hist_load','history','โหลดประวัติ'],['hist_clear','trash','ล้างประวัติ'],['phone_status','phone','ตรวจการเชื่อมต่อมือถือ'],['phone_install','download','ติดตั้งแอปบนมือถือ'],['phone_grant','shield','ให้สิทธิ์แอปบนมือถือ'],['phone_all','check','ตั้งค่ามือถือ'],['phone_launch','phone','เปิดแอปบนมือถือ'],
   ['tw_apply','sliders','ใช้การปรับแต่ง'],['tw_revert','undo','ยกเลิกการปรับแต่ง'],['drv_set','chip','ตั้งค่าการ์ด'],['drv_rec','chip','ตั้งค่าการ์ดตามที่แนะนำ'],['drv_reset','undo','คืนค่าการ์ด']];
-ALL.push(['tool_install','download','ติดตั้งเครื่องมือวัดความเร็ว'],['tool_check','search','ตรวจเครื่องมือวัดความเร็ว'],['lan_info','plug','ตรวจสาย LAN'],['upd_install','download','ดาวน์โหลดอัปเดต'],['speed_test','gauge','วัดความเร็วเน็ต'],['dev_scan','users','สแกนเครือข่าย']);
+ALL.push(['nt_rule_set','shield','บันทึกกฎทราฟฟิก'],['nt_rules_clear','trash','ลบกฎทราฟฟิก'],['tool_install','download','ติดตั้งเครื่องมือวัดความเร็ว'],['tool_check','search','ตรวจเครื่องมือวัดความเร็ว'],['lan_info','plug','ตรวจสาย LAN'],['upd_install','download','ดาวน์โหลดอัปเดต'],['speed_test','gauge','วัดความเร็วเน็ต'],['dev_scan','users','สแกนเครือข่าย']);
 const nameOf = a => (ALL.find(x=>x[0]===a)||[0,0,'งาน'])[2];
-const NOOVERLAY = ['tool_check','game_ping','speed_test','speed_hist','dev_scan','dev_vendor','dev_name','dev_list'];
-const SILENT = ['tool_check','tool_install','vpn_guifix','speed_test','dev_scan','dev_vendor','upd_install','speed_hist','dev_list','dev_name','vg_fetch','vg_add','ks_off','ks_status','ks_recover','vpn_dnsleak','vpn_geo','vpn_ping','vpn_env','vpn_list','vpn_del','link_get','link_set','upd_check','preflight','rules_load','rules_save','rules_pref','hist_load','mon_pref','info','tweaks','tw_status','checks','caps','drv_load','prof_load','wd_pref','game_list','phone_status','ip_precheck'];
+const NOOVERLAY = ['nt_rule_set','nt_rule_del','nt_quota_reset','nt_rules_clear','nt_rules_list','nt_select','tool_check','game_ping','speed_test','speed_hist','dev_scan','dev_vendor','dev_name','dev_list'];
+const SILENT = ['nt_rule_set','nt_rule_del','nt_quota_reset','nt_rules_clear','nt_rules_list','nt_select','tool_check','tool_install','vpn_guifix','speed_test','dev_scan','dev_vendor','upd_install','speed_hist','dev_list','dev_name','vg_fetch','vg_add','ks_off','ks_status','ks_recover','vpn_dnsleak','vpn_geo','vpn_ping','vpn_env','vpn_list','vpn_del','link_get','link_set','upd_check','preflight','rules_load','rules_save','rules_pref','hist_load','mon_pref','info','tweaks','tw_status','checks','caps','drv_load','prof_load','wd_pref','game_list','phone_status','ip_precheck'];
 const SHOW_RESULT = ['quick','balanced','game','stable','save','allsafe','restartwifi','tw_apply','tw_revert','drv_set','drv_rec','drv_reset','revertall','dns_doh','ip_static','ip_auto','ip_all','phone_install','phone_grant','phone_all','phone_launch','phone_status','ip_precheck','lan_info'];
 
 /* ---------- เช็คว่าทำสิ่งนั้นได้ในเครื่องนี้ไหม (null = ได้) ---------- */
@@ -685,7 +686,7 @@ function verdicts(s){
 const SPD_GROUPS=[
   ['สายมาตรฐาน','เช็กเร็ว เชื่อถือได้ทั่วไป',['speedtest','fast','google']],
   ['สายเจาะลึก','ดูเสถียรภาพ เล่นเกม สตรีมมิ่ง',['cf','waveform','testmy']],
-  ['สายเทอร์มินัล / CLI','สำหรับมอนิเตอร์หรือใช้ในสคริปต์',['ookla','fastcli','iperf']]
+  ['สายเทอร์มินัล / CLI','สำหรับมอนิเตอร์หรือใช้ในสคริปต์',['ookla','fastcli']]
 ];
 const SPD_PROV={
   speedtest:{n:'Speedtest.net',t:'web',why:'Speedtest.net วัดในเบราว์เซอร์ของตัวเอง แอปนี้ฝังหน้าเว็บของเขาไม่ได้ (เว็บไม่อนุญาตให้ฝังในหน้าอื่น) และดึงผลมาใส่เกจไม่ได้ เพราะเบราว์เซอร์ไม่ให้เว็บหนึ่งอ่านผลของอีกเว็บ จึงเปิดในเบราว์เซอร์ให้แทน'},
@@ -695,21 +696,20 @@ const SPD_PROV={
   waveform:{n:'Waveform Bufferbloat',t:'web',why:'Waveform วัดความหน่วงตอนโหลดหนัก (bufferbloat) ในเบราว์เซอร์ของเขา ฝังหรืออ่านผลมาใส่เกจไม่ได้ จึงเปิดในเบราว์เซอร์ให้แทน (ในแอปมีเกรดความหน่วงขณะโหลดจากสาย Cloudflare ให้เทียบอยู่แล้ว)'},
   testmy:{n:'TestMy.net',t:'web',why:'TestMy.net วัดและบันทึกผลบนเว็บของเขา ฝังหรืออ่านผลมาใส่เกจไม่ได้ จึงเปิดในเบราว์เซอร์ให้แทน'},
   ookla:{n:'Ookla Speedtest CLI',t:'app',tool:1,cli:'winget install Ookla.Speedtest.CLI',why:'ใช้ตัว speedtest.exe ของ Ookla ในเครื่องคุณ แอปจะเรียกให้เองแล้วใส่ผลในเกจ ถ้ายังไม่มีในเครื่อง กดปุ่ม "ติดตั้งเลย" แอปจะดาวน์โหลดจากเว็บ Ookla ติดตั้งให้ แล้ววัดต่อทันที การรันจะยอมรับข้อตกลงของ Ookla ในนามคุณ'},
-  fastcli:{n:'fast-cli',t:'app',tool:1,cli:'npm install --global fast-cli',link:'fastcli',why:'fast-cli ใช้ระบบของ Fast.com (Netflix) วัดผ่าน Node.js แอปรันให้แล้วใส่ผลในเกจ มีปิงตอนโหลดหนักด้วย ถ้ายังไม่มีในเครื่อง กดปุ่ม "ติดตั้งเลย" แอปจะติดตั้ง Node.js และ fast-cli ให้ (โหลดข้อมูลรวมราว 200 MB ใช้เวลาหลายนาที) แล้ววัดต่อทันที'},
-  iperf:{n:'iperf3',t:'app',tool:1,cli:'winget install ar51an.iPerf3',link:'iperf',why:'iperf3 วัดความเร็วไปยังเซิร์ฟเวอร์ iperf ที่คุณเลือกเอง (ใช้กับเน็ตในบ้านหรือเซิร์ฟเวอร์ของคุณ) ใส่ชื่อเซิร์ฟเวอร์ด้านล่าง หาเซิร์ฟเวอร์ได้จากรายการที่ iperf.fr ถ้ายังไม่มีโปรแกรมในเครื่อง กดปุ่ม "ติดตั้งเลย" แอปจะติดตั้งให้แล้ววัดต่อทันที'}
+  fastcli:{n:'fast-cli',t:'app',tool:1,cli:'npm install --global fast-cli',link:'fastcli',why:'fast-cli ใช้ระบบของ Fast.com (Netflix) วัดผ่าน Node.js แอปรันให้แล้วใส่ผลในเกจ มีปิงตอนโหลดหนักด้วย ถ้ายังไม่มีในเครื่อง กดปุ่ม "ติดตั้งเลย" แอปจะติดตั้ง Node.js และ fast-cli ให้ (โหลดข้อมูลรวมราว 200 MB ใช้เวลาหลายนาที) แล้ววัดต่อทันที'}
 };
 function copyText(t){ try{ navigator.clipboard.writeText(t).then(()=>toast('คัดลอกแล้ว'),()=>toast('คัดลอกไม่ได้ ลองเลือกข้อความแล้วกด Ctrl+C','warn')); }catch(e){ toast('คัดลอกไม่ได้ ลองเลือกข้อความแล้วกด Ctrl+C','warn'); } }
 function providerPicker(){
   const s=state.spd, out=[];
   SPD_GROUPS.forEach(g=>{
     out.push(h('div',{style:'margin-bottom:12px'},h('div',{style:'font-weight:600'},g[0]),h('small',{style:'color:var(--muted)'},g[1]),
-      h('div.bar',{style:'flex-wrap:wrap;gap:8px;margin-top:8px'},g[2].map(id=>btn(SPD_PROV[id].n+(SPD_PROV[id].t==='web'?' ↗':''),()=>{ if(s.st==='run') return; s.prov=id; s.unavail=''; store.set('spd.prov',id); render(); },s.prov===id?'primary':'')))));
+      h('div.bar',{style:'flex-wrap:wrap;gap:8px;margin-top:8px'},g[2].map(id=>btn(SPD_PROV[id].n+(SPD_PROV[id].t==='web'?' ↗':''),()=>{ if(s.st==='run') return; s.prov=id; s.unavail=''; s.unavailMsg=''; s.err=''; s.autoRun=false; if(s.st==='err'||s.st==='done') s.st='idle'; store.set('spd.prov',id); render(); },s.prov===id?'primary':'')))));
   });
   return h('div.panel',{style:'margin-bottom:16px'},h('h2',{style:'margin-top:0'},'เลือกสายวัด'),out);
 }
 const toolOf=id=>(SPD_PROV[id]||{}).tool;
-const provArg=()=>{ const s=state.spd; if(s.prov==='iperf'){ return 'iperf:'+(store.get('spd.ihost')||'iperf.he.net')+':'+(store.get('spd.iport')||'5201'); } return s.prov==='ookla'||s.prov==='fastcli'?s.prov:'cf'; };
-const startSpeed=()=>{ const s=state.spd; s.st='run'; s.phase=s.prov==='iperf'?'ping':'ping'; s.now=0; s.pc=0; s.down=s.up=s.ping=s.jit=s.loaded=null; s.grade=''; s.err=''; s.unavail=''; s.unavailMsg=''; s.server=''; render(); run('speed_test',s.mode,provArg()); };
+const provArg=()=>{ const s=state.spd; return s.prov==='ookla'||s.prov==='fastcli'?s.prov:'cf'; };
+const startSpeed=()=>{ const s=state.spd; s.st='run'; s.phase='ping'; s.now=0; s.pc=0; s.down=s.up=s.ping=s.jit=s.loaded=null; s.grade=''; s.err=''; s.unavail=''; s.unavailMsg=''; s.server=''; render(); run('speed_test',s.mode,provArg()); };
 const installTool=id=>{ const s=state.spd; const go=()=>{ s.autoRun=true; s.unavail=''; s.unavailMsg=''; run('tool_install',id); }; if(id==='fastcli'){ confirmBox('ติดตั้ง Node.js และ fast-cli','จะโหลดและติดตั้ง Node.js กับ fast-cli ให้ รวมราว 200 MB ใช้เวลาหลายนาที ต้องมีอินเทอร์เน็ต ดำเนินการต่อไหม','ติดตั้งเลย').then(ok=>{ if(ok) go(); }); } else go(); };
 function providerInfo(){
   const s=state.spd, P=SPD_PROV[s.prov]||SPD_PROV.cf;
@@ -721,7 +721,6 @@ function providerInfo(){
   else if(s.unavail===s.prov) kids.unshift(h('div',{style:'font-weight:600;margin-bottom:6px'},'ยังรันในแอปไม่ได้: ไม่พบโปรแกรมนี้ในเครื่อง'));
   if(P.tool&&s.unavailMsg) kids.splice(1,0,h('div',{style:'margin-bottom:6px'},s.unavailMsg));
   if(needInst) kids.push(h('div.bar',{style:'margin-top:12px'},btn(s.unavailMsg?'ลองติดตั้งอีกครั้ง':'ติดตั้งเลย',()=>installTool(s.prov),'primary','download')));
-  if(s.prov==='iperf'&&!needInst){ const mkIn=(key,def,ph,w)=>{ const i=h('input',{type:'text',value:store.get(key)||def,placeholder:ph,style:'padding:8px 10px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--text);width:'+w}); i.addEventListener('input',()=>{ const v=i.value.trim(); if(/^[A-Za-z0-9.-]{0,60}$/.test(v)) store.set(key,v); }); return i; }; kids.push(h('div.bar',{style:'margin-top:12px;gap:8px;flex-wrap:wrap'},h('span',null,'เซิร์ฟเวอร์'),mkIn('spd.ihost','iperf.he.net','iperf.he.net','240px'),h('span',null,'พอร์ต'),mkIn('spd.iport','5201','5201','90px'))); }
   if(showCli) kids.push(h('div.row',{style:'margin-top:10px'},h('span.grow',null,h('code',{style:'user-select:all'},P.cli)),btn('คัดลอกคำสั่ง',()=>copyText(P.cli),'small')));
   if(P.t==='web') kids.push(h('div.bar',{style:'margin-top:10px'},btn('เปิด '+P.n+' ในเบราว์เซอร์',()=>send({cmd:'openext',id:s.prov}),'primary','globe')));
   else if(P.link) kids.push(h('div.bar',{style:'margin-top:10px'},btn('เปิดหน้าโปรแกรม',()=>send({cmd:'openext',id:P.link}),'','globe')));
@@ -839,13 +838,173 @@ function settingsView(){
       row('shield','ความถี่ตรวจของ "ต่อเน็ตอัตโนมัติ"','ถี่ขึ้นหายหลุดเร็วขึ้น แต่ใช้ทรัพยากรมากขึ้นเล็กน้อย',ivSel)),
     h('div.note.info',null,'เมื่อมีฟีเจอร์เบื้องหลังเปิดอยู่ (ต่อเน็ตอัตโนมัติ, บันทึกคุณภาพเน็ต, โปรไฟล์ตามโปรแกรม) การกดปิดหน้าต่างจะย่อไปอยู่ที่ถาดระบบแทน คลิกขวาที่ไอคอนเพื่อเปิดหรือออกจากโปรแกรม'),
     h('h2',null,'ข้อมูลโปรแกรม'),h('div.list',null,
-      row('file','เวอร์ชัน','WiFi Booster Pro 4.4.3 (คอม)'+(P.portable==='1'?' · แบบพกพา เก็บข้อมูลในโฟลเดอร์ Data ข้างโปรแกรม':''),h("span.badge",null,"4.4.3")),
+      row('file','เวอร์ชัน','WiFi Booster Pro 4.5.0 (คอม)'+(P.portable==='1'?' · แบบพกพา เก็บข้อมูลในโฟลเดอร์ Data ข้างโปรแกรม':''),h("span.badge",null,"4.5.0")),
       row('file','โฟลเดอร์ไฟล์สำรอง','ค่า registry เดิมที่สำรองไว้ก่อนปรับแต่ง',btn('เปิด',()=>run('backupdir'),'small')))
   ];
 }
 
 /* ---------- หน้าต่างๆ ---------- */
+/* ---------- จัดการทราฟฟิก (คล้าย NetLimiter) ---------- */
+const nt={on:false,apps:new Map(),rules:[],sel:'',conns:new Map(),tab:'graph',tot:{dl:0,ul:0,hist:[]},err:'',ui:null,rows:new Map(),timer:0,saveT:{},tickAt:0,filter:'',sort:'dl',form:{ip:'',port:'',proto:'tcp',act:'block',kb:'100'}};
+const NT_PROT=/^[a-z]:\\windows\\/i;
+const NT_PRIO=[['low','ต่ำ (Low)'],['normal','ปกติ (Normal)'],['high','สูง (High)'],['critical','สูงสุด (Critical)']];
+function ntRate(b){ b=+b||0; if(b<1024) return b+' B/s'; if(b<1048576) return (b/1024).toFixed(b<10240?1:0)+' KB/s'; return (b/1048576).toFixed(b<10485760?2:1)+' MB/s'; }
+function ntSize(b){ b=+b||0; if(b<1024) return b+' B'; if(b<1048576) return (b/1024).toFixed(0)+' KB'; if(b<1073741824) return (b/1048576).toFixed(1)+' MB'; return (b/1073741824).toFixed(2)+' GB'; }
+const ntKey=p=>String(p||'').toLowerCase();
+const ntRuleOf=p=>nt.rules.find(r=>r.kind==='app'&&ntKey(r.path)===ntKey(p));
+function ntProtected(a){ return !a.path||NT_PROT.test(a.path); }
+function ntLine(type,f){
+  nt.tickAt=Date.now();
+  if(type==='NTT'){ nt.tot.dl=+f[1]; nt.tot.ul=+f[2]; nt.tot.hist.push([+f[1],+f[2]]); if(nt.tot.hist.length>60) nt.tot.hist.shift(); nt.err=''; }
+  else if(type==='NTP'){ const k=ntKey(f[0]||('pid:'+f[2])); let a=nt.apps.get(k); if(!a){ a={key:k,path:f[0],name:f[1],icon:'',hist:[]}; nt.apps.set(k,a); }
+    a.pids=f[2]; a.dl=+f[3]; a.ul=+f[4]; a.n=+f[5]; a.tin=+f[6]; a.tout=+f[7]; a.seen=Date.now(); a.hist.push([a.dl,a.ul]); if(a.hist.length>60) a.hist.shift(); }
+  else if(type==='NTI'){ const a=nt.apps.get(ntKey(f[0])); if(a) a.icon=f[1]; else nt.pendIcon=nt.pendIcon||{}, nt.pendIcon[ntKey(f[0])]=f[1]; }
+  else if(type==='NTC'){ if(ntKey(f[0])===ntKey(nt.sel)) nt.conns.set([f[2],f[3],f[4],f[5],f[6],f[1]].join('|'),{pid:f[1],proto:f[2],la:f[3],lp:f[4],ra:f[5],rp:f[6],st:+f[7],dl:+f[8],ul:+f[9],seen:Date.now()}); }
+  else if(type==='NTR'){ try{ nt.rules=JSON.parse(f[0])||[]; }catch(e){ nt.rules=[]; } nt.rulesLoaded=true; if(state.page==='traffic'){ ntPaintRules(); ntPaint(true); } ntEnsureBg(); }
+  else if(type==='NTQ'){ const msg=f[1]+' ใช้ข้อมูลครบโควตา '+ntSize(f[3])+(f[4]==='block'?' — ตัดการเชื่อมต่อแล้ว':''); toast(msg,'bad'); send({cmd:'balloon',title:'โควตาข้อมูลเต็ม',text:msg}); run('nt_rules_list'); }
+  else if(type==='NTERR'){ nt.err=f[0]; }
+  clearTimeout(nt.timer); nt.timer=setTimeout(()=>{ if(state.page==='traffic') ntPaint(); },120);
+}
+function ntEnsureBg(leaving){ const need=nt.rules.some(r=>r.kind==='app'&&r.qOn); if(need&&!nt.on){ nt.on=true; send({cmd:'nt_start'}); } else if(!need&&nt.on&&(leaving||state.page!=='traffic')){ nt.on=false; send({cmd:'nt_stop'}); } }
+function ntEnter(){ if(!nt.on){ nt.on=true; send({cmd:'nt_start'}); } run('nt_rules_list'); }
+function ntLeave(){ nt.sel=''; run('nt_select',''); ntEnsureBg(true); }
+function ntSave(a,patch){ /* สร้างกฎจากค่าที่แก้ แล้วส่งหลังหยุดพิมพ์ */
+  const cur=ntRuleOf(a.path)||{kind:'app',path:a.path,ulOn:false,ulKB:0,prio:'normal',block:false,qOn:false,qMB:0,qAct:'notify',qPeriod:'none'};
+  const nr=Object.assign({},cur,patch); nr.kind='app'; nr.path=a.path;
+  const i=nt.rules.findIndex(r=>r.kind==='app'&&ntKey(r.path)===ntKey(a.path)); if(i>=0) nt.rules[i]=nr; else nt.rules.push(nr);
+  clearTimeout(nt.saveT[a.key]); nt.saveT[a.key]=setTimeout(()=>run('nt_rule_set',JSON.stringify(nr)),patch.ulKB!==undefined?900:150);
+}
+function ntSelect(a){ nt.sel=a?a.path:''; nt.conns.clear(); run('nt_select',nt.sel); ntPaint(true); }
+function ntMkRow(a){
+  const R={a}; const prot=ntProtected(a);
+  R.ico=h('span.ntico'); R.nm=h('b.grow',null,a.name); R.pid=h('small',null); R.dl=h('td.num'); R.ul=h('td.num');
+  R.dlOn=h('input',{type:'checkbox',disabled:true,title:'ตั้งจำกัดความเร็วดาวน์โหลดรายแอปไม่ได้ เพราะ Windows ไม่มีกลไกนี้ในตัว (ต้องใช้ไดรเวอร์ดักแพ็กเก็ต)'});
+  R.dlN=h('input.ntnum',{type:'number',disabled:true,placeholder:'—',title:R.dlOn.title});
+  R.ulOn=h('input',{type:'checkbox',disabled:prot,onchange:()=>{ R.ulN.disabled=!R.ulOn.checked; const v=Math.max(0,+R.ulN.value||0); if(R.ulOn.checked&&!v){ R.ulN.value=500; } ntSave(a,{ulOn:R.ulOn.checked,ulKB:Math.max(0,+R.ulN.value||0)}); }});
+  R.ulN=h('input.ntnum',{type:'number',min:1,max:1048576,placeholder:'KB/s',disabled:true,oninput:()=>{ ntSave(a,{ulOn:R.ulOn.checked&&+R.ulN.value>0,ulKB:Math.max(0,+R.ulN.value||0)}); }});
+  R.pr=dropdown(NT_PRIO,'normal',v=>ntSave(a,{prio:v}),'ลำดับความสำคัญ'); if(prot){ R.pr.disabled=true; }
+  R.bk=h('button.ntblk',{type:'button',disabled:prot,title:prot?'โปรเซสของระบบ ป้องกันไม่ให้บล็อก':'สลับ อนุญาต / บล็อก',onclick:async e=>{ e.stopPropagation(); const r=ntRuleOf(a.path); const on=!(r&&r.block);
+    if(on&&!await confirmBox('บล็อก '+a.name,'จะสร้างกฎ Windows Firewall ปิดการเชื่อมต่อขาเข้า/ขาออกของโปรแกรมนี้ ตัดทันที (ลบกฎได้จากหน้านี้)','บล็อก')) return;
+    ntSave(a,{block:on}); ntPaint(); }},'อนุญาต');
+  R.tr=h('tr',{onclick:e=>{ if(e.target.closest('input,button,.dd')) return; ntSelect(a); }},
+    h('td',null,h('div.ntname',null,R.ico,h('div.grow',null,R.nm,R.pid))),R.dl,R.ul,
+    h('td.ntlim',null,R.dlOn,R.dlN),h('td.ntlim',null,R.ulOn,R.ulN),h('td',null,R.pr),h('td',null,R.bk));
+  return R;
+}
+function ntPaint(force){
+  const U=nt.ui; if(!U||!U.body.isConnected) return;
+  const now=Date.now();
+  for(const [k,a] of nt.apps){ if(now-a.seen>6000){ nt.apps.delete(k); const R=nt.rows.get(k); if(R){ R.tr.remove(); nt.rows.delete(k); } } }
+  let list=[...nt.apps.values()];
+  const q=nt.filter.trim().toLowerCase(); if(q) list=list.filter(a=>a.name.toLowerCase().includes(q)||String(a.pids).includes(q));
+  const sk=nt.sort; list.sort((x,y)=>sk==='name'?x.name.localeCompare(y.name):sk==='ul'?(y.ul-x.ul):(y.dl-x.dl)||(y.ul-x.ul));
+  const order=[];
+  for(const a of list){
+    let R=nt.rows.get(a.key); if(!R){ R=ntMkRow(a); nt.rows.set(a.key,R); }
+    R.a=a; order.push(R);
+    if(a.icon&&R.icoSet!==a.icon){ R.icoSet=a.icon; const im=h('img',{src:'data:image/png;base64,'+a.icon,alt:''}); R.ico.replaceChildren(im); R.ico.classList.add('img'); }
+    else if(!a.icon&&!R.icoSet){ R.ico.textContent=(a.name[0]||'?').toUpperCase(); }
+    R.dl.textContent=ntRate(a.dl); R.ul.textContent=ntRate(a.ul);
+    R.dl.classList.toggle('hot',a.dl>0); R.ul.classList.toggle('hot',a.ul>0);
+    const pids=String(a.pids||'').split(','); R.pid.textContent='PID '+(pids[0]||'-')+(pids.length>1?' +'+(pids.length-1):'')+' · '+a.n+' การเชื่อมต่อ';
+    const r=ntRuleOf(a.path), prot=ntProtected(a);
+    if(document.activeElement!==R.ulN){ R.ulN.value=r&&r.ulKB?r.ulKB:''; }
+    if(document.activeElement!==R.ulOn) R.ulOn.checked=!!(r&&r.ulOn);
+    R.ulN.disabled=prot||!R.ulOn.checked;
+    if(R.pr.value!==(r?r.prio:'normal')) R.pr.value=r?r.prio:'normal';
+    const dn=!!(r&&(r.block||r.qBlocked)); R.bk.textContent=dn?'บล็อกอยู่':'อนุญาต'; R.bk.classList.toggle('deny',dn);
+    R.tr.classList.toggle('sel',ntKey(nt.sel)===a.key);
+  }
+  /* เรียงแถวเฉพาะเมื่อลำดับเปลี่ยน และไม่รบกวนตอนกำลังพิมพ์ */
+  const cur=[...U.body.children]; const same=cur.length===order.length&&cur.every((c,i)=>c===order[i].tr);
+  if(!same&&!U.body.contains(document.activeElement)) U.body.replaceChildren(...order.map(R=>R.tr));
+  else if(!same&&cur.length!==order.length){ for(const R of order) if(!R.tr.isConnected) U.body.append(R.tr); for(const c of cur) if(!order.some(R=>R.tr===c)) c.remove(); }
+  U.empty.style.display=order.length?'none':'';
+  U.tot.textContent='ดาวน์โหลดรวม '+ntRate(nt.tot.dl)+'   อัปโหลดรวม '+ntRate(nt.tot.ul);
+  U.err.textContent=nt.err||(nt.apps.size===0&&nt.tickAt?'ยังไม่พบการรับส่งข้อมูล หากเปิดโปรแกรมที่ใช้เน็ตอยู่แล้วแต่ตัวเลขเป็น 0 ให้ปิดแล้วเปิดโปรแกรมนี้ด้วยสิทธิ์ผู้ดูแลระบบ':'');
+  ntPaintDetail();
+}
+function ntSelApp(){ return nt.sel?nt.apps.get(ntKey(nt.sel)):null; }
+function ntChart(cv,hist){
+  const dpr=window.devicePixelRatio||1, w=cv.clientWidth||400, hgt=cv.clientHeight||160;
+  if(cv.width!==Math.round(w*dpr)){ cv.width=Math.round(w*dpr); cv.height=Math.round(hgt*dpr); }
+  const c=cv.getContext('2d'); c.setTransform(dpr,0,0,dpr,0,0); c.clearRect(0,0,w,hgt);
+  const st=getComputedStyle(document.documentElement); const line=st.getPropertyValue('--line').trim()||'#2a3759', mut=st.getPropertyValue('--muted').trim()||'#93a1c4';
+  const N=60, mx=Math.max(10240,...hist.map(p=>Math.max(p[0],p[1])))*1.15, pad=4;
+  c.strokeStyle=line; c.lineWidth=1; c.font='11px sans-serif'; c.fillStyle=mut;
+  for(let i=0;i<=3;i++){ const y=pad+(hgt-2*pad)*i/3; c.beginPath(); c.moveTo(0,y); c.lineTo(w,y); c.stroke(); if(i<3) c.fillText(ntRate(mx*(1-i/3)),6,y+12); }
+  const X=i=>w-(hist.length-1-i)*(w/(N-1)), Y=v=>hgt-pad-(hgt-2*pad)*v/mx;
+  [[0,'#43d69a'],[1,'#4c7dff']].forEach(([ix,col])=>{ if(hist.length<2) return;
+    c.beginPath(); hist.forEach((p,i)=>{ i?c.lineTo(X(i),Y(p[ix])):c.moveTo(X(i),Y(p[ix])); }); c.strokeStyle=col; c.lineWidth=2; c.lineJoin='round'; c.stroke();
+    c.lineTo(X(hist.length-1),hgt); c.lineTo(X(0),hgt); c.closePath(); c.globalAlpha=.12; c.fillStyle=col; c.fill(); c.globalAlpha=1; });
+}
+function ntPaintDetail(){
+  const U=nt.ui; if(!U||!U.cv.isConnected) return;
+  const a=ntSelApp(); U.dtitle.textContent=a?a.name:'ทั้งเครื่อง (ยังไม่ได้เลือกแอป)';
+  U.dsub.textContent=a?('↓ '+ntRate(a.dl)+'   ↑ '+ntRate(a.ul)+'   รับรวม '+ntSize(a.tin)+'   ส่งรวม '+ntSize(a.tout)):('↓ '+ntRate(nt.tot.dl)+'   ↑ '+ntRate(nt.tot.ul));
+  ntChart(U.cv,a?a.hist:nt.tot.hist);
+  const now=Date.now(); for(const [k,c] of nt.conns) if(now-c.seen>3500) nt.conns.delete(k);
+  const ST={1:'Closed',2:'Listen',3:'SYN-Sent',4:'SYN-Rcvd',5:'Established',6:'FIN-Wait1',7:'FIN-Wait2',8:'Close-Wait',9:'Closing',10:'Last-Ack',11:'Time-Wait'};
+  const cs=[...nt.conns.values()].sort((x,y)=>(y.dl+y.ul)-(x.dl+x.ul)).slice(0,120);
+  U.cbody.replaceChildren(...cs.map(c=>h('tr',null,h('td',null,c.pid),h('td',null,c.proto),h('td',null,c.ra?c.ra:'—'),h('td',null,c.ra?c.rp:'—'),h('td',null,c.la+':'+c.lp),h('td',null,c.proto==='UDP'?'รอรับ':(ST[c.st]||c.st)),h('td.num',null,c.proto==='TCP'?ntRate(c.dl):'—'),h('td.num',null,c.proto==='TCP'?ntRate(c.ul):'—'))));
+  U.cempty.style.display=cs.length?'none':''; U.cempty.textContent=a?'ยังไม่พบการเชื่อมต่อของแอปนี้':'คลิกแอปในตารางเพื่อดูปลายทาง IP พอร์ต และโปรโตคอล';
+}
+function ntRuleText(r){
+  if(r.kind==='net') return (r.ip||'ทุก IP')+(r.port?':'+r.port:'')+' · '+String(r.proto).toUpperCase()+' · '+(r.act==='block'?'บล็อก':'จำกัดอัปโหลด '+r.ulKB+' KB/s');
+  const p=[]; if(r.block) p.push('บล็อก'); if(r.ulOn) p.push('จำกัดอัปโหลด '+r.ulKB+' KB/s'); if(r.prio&&r.prio!=='normal') p.push('ลำดับ '+r.prio);
+  if(r.qOn) p.push('โควตา '+ntSize((r.used||0))+' / '+ntSize(r.qMB*1048576)+(r.qPeriod==='day'?' ต่อวัน':r.qPeriod==='month'?' ต่อเดือน':'')+' → '+(r.qAct==='block'?'ตัดการเชื่อมต่อ':'แจ้งเตือน')+(r.qBlocked?' (ถูกตัดอยู่)':''));
+  return p.join(' · ')||'—';
+}
+function ntPaintRules(){
+  const U=nt.ui; if(!U||!U.rules.isConnected) return;
+  const items=nt.rules.map(r=>h('div.ntrule',null,h('div.grow',null,h('b',null,r.name),h('small',null,(r.kind==='app'?'โปรแกรม · ':'พอร์ต/IP · ')+ntRuleText(r))),
+    r.qOn?btn('รีเซ็ตโควตา',()=>run('nt_quota_reset',r.id),'sm'):null, btn('ลบ',()=>run('nt_rule_del',r.id),'sm','trash')));
+  U.rules.replaceChildren(...(items.length?items:[h('p.sub',null,'ยังไม่มีกฎ ตั้งค่าในตารางด้านบน หรือเพิ่มกฎพอร์ต/IP ด้านล่าง')]));
+  /* ฟอร์มโควตาของแอปที่เลือก */
+  const a=ntSelApp(); const q=U.quota; q.replaceChildren();
+  if(!a||ntProtected(a)){ q.append(h('p.sub',null,a?'โปรแกรมของระบบตั้งโควตาไม่ได้':'เลือกแอปจากตารางก่อน แล้วตั้งโควตาข้อมูลที่นี่')); return; }
+  const r=ntRuleOf(a.path)||{}; const gb=r.qMB>=1024&&r.qMB%1024===0;
+  const on=h('input.switch',{type:'checkbox',checked:!!r.qOn}), amt=h('input.ntnum',{type:'number',min:1,value:r.qMB?(gb?r.qMB/1024:r.qMB):'',placeholder:'จำนวน'});
+  const unit=dropdown([['MB','MB'],['GB','GB']],gb?'GB':'MB',()=>{},'หน่วย'), act=dropdown([['notify','แจ้งเตือน'],['block','ตัดการเชื่อมต่อ']],r.qAct||'notify',()=>{},'เมื่อครบ'), per=dropdown([['none','รวมตลอด'],['day','รายวัน'],['month','รายเดือน']],r.qPeriod||'none',()=>{},'รอบ');
+  const apply=btn('บันทึกโควตา',()=>{ const n=Math.max(0,+amt.value||0); const mb=Math.round(unit.value==='GB'?n*1024:n); if(on.checked&&mb<1){ toast('ใส่จำนวนข้อมูลก่อน','bad'); return; } ntSave(a,{qOn:on.checked&&mb>0,qMB:mb,qAct:act.value,qPeriod:per.value}); toast('บันทึกโควตาแล้ว'); },'primary');
+  q.append(h('div.ntform',null,h('label.ntlbl',null,on,'เปิดโควตาให้ '+a.name),amt,unit,per,act,apply));
+}
+function ntAddNet(){
+  const F=nt.form; const ip=F.ipI.value.trim(), port=+F.portI.value||0; const kb=+F.kbI.value||0;
+  if(!ip&&!port){ toast('ใส่ IP หรือพอร์ตอย่างน้อยหนึ่งอย่าง','bad'); return; }
+  if(F.actD.value==='limit'&&kb<1){ toast('ใส่ความเร็วที่จะจำกัด (KB/s)','bad'); return; }
+  run('nt_rule_set',JSON.stringify({kind:'net',ip,port,proto:F.protoD.value,act:F.actD.value,ulOn:F.actD.value==='limit',ulKB:kb}));
+  F.ipI.value=''; F.portI.value='';
+}
+function ntView(){
+  const body=h('tbody'), empty=h('div.ntempty',null,'กำลังอ่านข้อมูลการใช้เน็ตของแต่ละโปรแกรม…');
+  const tot=h('span.grow.nttot'), err=h('p.ntwarn');
+  const search=h('input',{type:'search',placeholder:'ค้นหาชื่อแอปหรือ PID',value:nt.filter,oninput:e=>{ nt.filter=e.target.value; ntPaint(); }});
+  const sortD=dropdown([['dl','เรียงตามดาวน์โหลด'],['ul','เรียงตามอัปโหลด'],['name','เรียงตามชื่อ']],nt.sort,v=>{ nt.sort=v; ntPaint(); },'เรียง');
+  const table=h('div.nttable',null,h('table',null,h('thead',null,h('tr',null,['แอปพลิเคชัน','ดาวน์โหลด','อัปโหลด','จำกัด DL','จำกัด UL (KB/s)','ความสำคัญ','การเชื่อมต่อ'].map(t=>h('th',null,t)))),body),empty);
+  const cv=h('canvas.ntcv'), dtitle=h('b'), dsub=h('small');
+  const cbody=h('tbody'), cempty=h('div.ntempty');
+  const conn=h('div.nttable.sm',null,h('table',null,h('thead',null,h('tr',null,['PID','โปรโตคอล','IP ปลายทาง','พอร์ต','ต้นทาง','สถานะ','↓','↑'].map(t=>h('th',null,t)))),cbody),cempty);
+  const rules=h('div.ntrules'), quota=h('div');
+  const F=nt.form; F.ipI=h('input',{type:'text',placeholder:'IP เช่น 1.2.3.4 หรือ 10.0.0.0/8'}); F.portI=h('input.ntnum',{type:'number',min:1,max:65535,placeholder:'พอร์ต'});
+  F.protoD=dropdown([['tcp','TCP'],['udp','UDP'],['any','ทั้งสอง']],'tcp',()=>{},'โปรโตคอล'); F.actD=dropdown([['block','บล็อก'],['limit','จำกัดอัปโหลด']],'block',()=>{},'การทำงาน'); F.kbI=h('input.ntnum',{type:'number',min:1,placeholder:'KB/s'});
+  const tabs=h('div.nttabs'); const panes={};
+  const mk=(id,t,el)=>{ panes[id]=el; };
+  const graph=h('div',null,h('div.ntdh',null,h('div.grow',null,dtitle,dsub),h('span.ntleg',null,h('i.d'),'ดาวน์โหลด',h('i.u'),'อัปโหลด')),cv,h('h3',null,'การเชื่อมต่อ'),conn);
+  const rulesPane=h('div',null,h('h3',null,'กฎที่ใช้อยู่'),rules,h('h3',null,'โควตาข้อมูลของแอปที่เลือก'),quota,h('h3',null,'เพิ่มกฎตามพอร์ต / IP'),
+    h('div.ntform',null,F.ipI,F.portI,F.protoD,F.actD,F.kbI,btn('เพิ่มกฎ',ntAddNet,'primary','plus')),
+    h('div.bar',{style:'margin-top:14px'},btn('ลบกฎทั้งหมดของโปรแกรม',async()=>{ if(await confirmBox('ลบกฎทั้งหมด','จะลบกฎบล็อก/จำกัดความเร็ว/โควตาทั้งหมดที่โปรแกรมนี้สร้างไว้ (กฎไฟร์วอลล์และ QoS ของโปรแกรมอื่นไม่ถูกแตะ)','ลบทั้งหมด')) run('nt_rules_clear'); },'','trash')));
+  const sw=t=>{ nt.tab=t; graph.style.display=t==='graph'?'':'none'; rulesPane.style.display=t==='rules'?'':'none'; [...tabs.children].forEach(b=>b.classList.toggle('on',b.dataset.t===t)); if(t==='rules') ntPaintRules(); else ntPaintDetail(); };
+  [['graph','กราฟและการเชื่อมต่อ'],['rules','กฎและโควตา']].forEach(([id,t])=>tabs.append(h('button',{type:'button','data-t':id,onclick:()=>sw(id)},t)));
+  const note=h('p.ntnote',null,'นับเฉพาะการเชื่อมต่อ TCP แบบ IPv4 (UDP/IPv6 ไม่นับ) · บล็อกใช้ Windows Firewall · จำกัดความเร็ว/ลำดับความสำคัญใช้ QoS ของ Windows ได้เฉพาะ \u201Cอัปโหลด\u201D เท่านั้น การจำกัดดาวน์โหลดรายแอปต้องใช้ไดรเวอร์ดักแพ็กเก็ตซึ่งโปรแกรมนี้ไม่มี · ลำดับความสำคัญจะมีผลเมื่อเราเตอร์รองรับ DSCP');
+  nt.ui={body,empty,tot,err,cv,dtitle,dsub,cbody,cempty,rules,quota}; nt.rows.clear();
+  const el=h('div.ntwrap',null,h('div.panel.nttop',null,tot,search,sortD),err,table,h('div.panel.ntdetail',null,tabs,graph,rulesPane),note);
+  setTimeout(()=>{ sw(nt.tab); ntPaint(true); ntPaintRules(); },0);
+  return el;
+}
+
 const VIEWS = {
+  traffic:ntView,
   quick(){
     const adapter=state.adapter||'กำลังตรวจ…';
     const supN=Object.values(state.support).filter(x=>x.ok).length, supT=Object.keys(state.support).length;
@@ -989,6 +1148,8 @@ function render(animate){
   paintBusy();
 }
 function goPage(id){
+  if(state.page==='traffic'&&id!=='traffic') ntLeave();
+  if(id==='traffic'&&state.page!=='traffic') ntEnter();
   state.page=id; renderNav(); render(true);
   if(id==='quality') run('hist_load',state.histHours);
   if(id==='settings') send({cmd:'autostart',a1:'query'});
@@ -1015,6 +1176,7 @@ function renderNav(){
 function onLine(line){
   if(!line.startsWith('@@')){ if(line.trim()){ if(line.startsWith('✘')) state.failed=true; log(line); if(state.busy) prog.line=line.replace(/^[=\s]+|[=\s]+$/g,''); } return; }
   const [type,...f]=line.slice(2).split('\t');
+  if(type.startsWith('NT')){ ntLine(type,f); return; }
   if(type==='ADAPTER'){ state.adapter=f[0]; state.up=f[1]==='Up'; renderNav(); }
   else if(type==='VPNENV'){ state.vpn.env={path:f[0],ver:f[1],drv:+f[2],conn:f[3]==='1'}; if(state.page==='vpn') render(); }
   else if(type==='VPNGEO'){ state.vpn.geo[f[0]]={ip:f[1],cc:f[2],country:f[3]}; if(state.page==='vpn'&&!state.vpn.geoTimer){ state.vpn.geoTimer=setTimeout(()=>{state.vpn.geoTimer=0; if(state.page==='vpn') render();},400); } }
@@ -1099,7 +1261,15 @@ if(host) host.addEventListener('message',e=>{
 });
 
 renderNav(); render(true); drawerHead();
-['info','caps','tweaks','drv_load','prof_load','rules_load'].forEach(a=>run(a));
+/* หน้าเตรียมความพร้อมกลางจอ: ปิดเมื่องานเริ่มต้นเสร็จ (อย่างน้อย 1.3 วินาที ไม่เกิน 9 วินาที) */
+(function(){
+  const el=document.getElementById('splash'); if(!el) return;
+  const msgs=['กำลังเตรียมความพร้อมโปรแกรม','ตรวจการ์ดเน็ตและการเชื่อมต่อ','โหลดการตั้งค่าของคุณ','เกือบพร้อมแล้ว'];
+  const t0=Date.now(); let k=0; const m=document.getElementById('splashMsg');
+  const mt=setInterval(()=>{ k=Math.min(k+1,msgs.length-1); if(m) m.textContent=msgs[k]; },1100);
+  const chk=setInterval(()=>{ const el_=Date.now()-t0; if((el_>1300&&!state.busy)||el_>9000){ clearInterval(chk); clearInterval(mt); el.classList.add('gone'); setTimeout(()=>el.remove(),600); } },150);
+})();
+['info','caps','tweaks','drv_load','prof_load','rules_load','nt_rules_list'].forEach(a=>run(a));
 /* ถ้าเคยเปิด Watchdog ไว้ ให้กลับมาทำงานต่อ */
 (function(){ const t=setInterval(()=>{ if(state.chk.rules===1&&!state.rulesOn){ state.rulesOn=true; send({cmd:'rules_start'}); renderNav(); }
   if(state.chk.monitor===1&&!state.mon.on){ state.mon.on=true; send({cmd:'mon_start',a1:'30'}); }

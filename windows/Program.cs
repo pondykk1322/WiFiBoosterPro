@@ -16,7 +16,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: AssemblyTitle("WiFi Booster Pro")]
 [assembly: AssemblyProduct("WiFi Booster Pro")]
-[assembly: AssemblyVersion("4.4.3.0")]
+[assembly: AssemblyVersion("4.5.0.0")]
 
 namespace WiFiBooster
 {
@@ -205,8 +205,7 @@ namespace WiFiBooster
             { "waveform", "https://www.waveform.com/tools/bufferbloat" },
             { "testmy", "https://testmy.net/" },
             { "ooklacli", "https://www.speedtest.net/apps/cli" },
-            { "fastcli", "https://github.com/sindresorhus/fast-cli" },
-            { "iperf", "https://iperf.fr/iperf-servers.php" }
+            { "fastcli", "https://github.com/sindresorhus/fast-cli" }
         };
         void OpenExt(string id)
         {
@@ -396,6 +395,9 @@ namespace WiFiBooster
                 if (cmd == "rules_stop") { StopBg("rules"); return; }
                 if (cmd == "mon_start") { StartBg("mon", "mon_run", m.ContainsKey("a1") ? (string)m["a1"] : "30"); return; }
                 if (cmd == "mon_stop") { StopBg("mon"); return; }
+                if (cmd == "nt_start") { StartBg("nt", "nt_run", "1"); return; }
+                if (cmd == "nt_stop") { StopBg("nt"); return; }
+                if (cmd == "balloon") { string bt = m.ContainsKey("title") ? (string)m["title"] : ""; string bx = m.ContainsKey("text") ? (string)m["text"] : ""; if (bt.Length > 60) bt = bt.Substring(0, 60); if (bx.Length > 200) bx = bx.Substring(0, 200); try { tray.ShowBalloonTip(6000, bt, bx, ToolTipIcon.Warning); } catch { } return; }
                 if (cmd != "run") return;
                 if (busy) { Send("line", "⚠ กำลังทำงานอื่นอยู่ รอให้เสร็จก่อน"); Post("rejected", "", false); return; }
                 string action = (string)m["action"], a1 = (string)m["a1"], a2 = (string)m["a2"];
@@ -721,6 +723,7 @@ namespace WiFiBooster
             StopBg("wd");
             StopBg("mon");
             StopBg("vpn");
+            StopBg("nt");
         }
 
         void Execute(string action, string a1, string a2)

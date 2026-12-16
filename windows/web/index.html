@@ -21,7 +21,7 @@ main{flex:1;overflow:auto;padding:26px 30px 34px}
 .wrap{max-width:1080px;margin:0 auto}
 header{margin-bottom:20px}
 #progress{height:3px;overflow:hidden}
-.busy #progress::after{content:"";display:block;height:100%;width:35%;background:var(--grad);animation:slide 1.2s ease-in-out infinite}
+#progress{display:none}
 @keyframes slide{from{transform:translateX(-100%)}to{transform:translateX(300%)}}
 .drawer{border-top:1px solid var(--line);background:var(--nav)}
 .drawer .head{display:flex;align-items:center;gap:10px;padding:8px 16px}
@@ -37,9 +37,48 @@ header{margin-bottom:20px}
 @media (max-height:700px){.drawer.open #log{height:140px}}
 .navgrp{font-size:12px;color:var(--muted);padding:14px 12px 5px;font-weight:600}
 .navgrp:first-of-type{padding-top:6px}
+.splash{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;background:var(--bg);transition:opacity .45s ease,visibility .45s}
+.splash.gone{opacity:0;visibility:hidden}
+.splash .box{display:flex;flex-direction:column;align-items:center;gap:18px;text-align:center}
+.splash .logo{position:relative;width:92px;height:92px;display:grid;place-items:center}
+.splash .logo i{position:absolute;inset:0;border-radius:50%;border:2px solid var(--cyan);opacity:0;animation:sp 2.2s ease-out infinite}
+.splash .logo i:nth-child(2){animation-delay:.7s}.splash .logo i:nth-child(3){animation-delay:1.4s}
+.splash .logo b{width:64px;height:64px;border-radius:20px;background:var(--grad);display:grid;place-items:center;box-shadow:0 10px 36px #4c7dff55}
+@keyframes sp{0%{transform:scale(.7);opacity:.7}100%{transform:scale(1.45);opacity:0}}
+.splash h1{margin:0;font-size:21px;font-weight:700}
+.splash p{margin:0;color:var(--muted);font-size:14px;min-height:20px;transition:opacity .25s}
+.splash .dots{display:flex;gap:6px}.splash .dots span{width:7px;height:7px;border-radius:50%;background:var(--cyan);opacity:.25;animation:dt 1.2s infinite}
+.splash .dots span:nth-child(2){animation-delay:.2s}.splash .dots span:nth-child(3){animation-delay:.4s}
+@keyframes dt{50%{opacity:1;transform:translateY(-3px)}}
+@media (prefers-reduced-motion:reduce){.splash .logo i,.splash .dots span{animation:none}}
+
+.ntwrap{display:flex;flex-direction:column;gap:14px}
+.nttop{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 16px}.nttop input[type=search]{width:240px}.nttot{font-weight:700;white-space:pre}
+.ntwarn{color:var(--warn);margin:0;font-size:13px}.ntwarn:empty{display:none}
+.nttable{background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:auto;max-height:46vh}.nttable.sm{max-height:240px;border-radius:12px}
+.nttable table{width:100%;border-collapse:collapse;font-size:13.5px}.nttable th{position:sticky;top:0;background:var(--panel2);text-align:left;padding:9px 12px;font-weight:600;color:var(--muted);white-space:nowrap;z-index:1}
+.nttable td{padding:8px 12px;border-top:1px solid var(--line);vertical-align:middle}.nttable tbody tr{cursor:pointer;transition:background .15s}.nttable tbody tr:hover{background:var(--soft)}.nttable tr.sel{background:#4c7dff22}
+.nttable td.num{font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--muted)}.nttable td.num.hot{color:var(--text);font-weight:600}
+.ntname{display:flex;align-items:center;gap:10px;min-width:150px}.ntname b{display:block;overflow:hidden;text-overflow:ellipsis;max-width:150px;white-space:nowrap}.ntname small{color:var(--muted);font-size:11.5px}
+.ntico{width:28px;height:28px;border-radius:8px;background:var(--grad);color:#fff;display:grid;place-items:center;font-weight:700;flex:none;overflow:hidden}.ntico.img{background:none}.ntico img{width:24px;height:24px}
+.ntlim{white-space:nowrap}.ntlim input[type=checkbox]{margin-right:6px;vertical-align:middle}
+input.ntnum{width:76px;min-height:34px;padding:4px 8px;border-radius:9px;background:var(--panel2);border:1px solid var(--line);user-select:text}input.ntnum:disabled{opacity:.45}
+.ntblk{min-width:84px;min-height:34px;border-radius:9px;border:1px solid var(--line);background:var(--panel2);font-weight:600;cursor:pointer;color:var(--ok)}.ntblk.deny{background:#f4737a22;color:var(--bad);border-color:var(--bad)}.ntblk:disabled{opacity:.4;cursor:not-allowed}
+.nttable .dd{min-width:104px;min-height:34px;padding:4px 8px;font-size:12.5px;gap:6px}.nttable .dd span{white-space:nowrap}
+.ntempty{padding:26px;text-align:center;color:var(--muted)}
+.nttabs{display:flex;gap:6px;margin-bottom:12px}.nttabs button{padding:8px 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);font-weight:600;cursor:pointer}.nttabs button.on{background:var(--blue);border-color:var(--blue);color:#fff}
+.ntdh{display:flex;align-items:center;gap:12px;margin-bottom:8px}.ntdh b{display:block;font-size:16px}.ntdh small{color:var(--muted)}
+.ntleg{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}.ntleg i{width:10px;height:10px;border-radius:50%;display:inline-block}.ntleg i.d{background:#43d69a}.ntleg i.u{background:#4c7dff;margin-left:8px}
+.ntcv{width:100%;height:170px;display:block;background:var(--panel2);border-radius:12px}
+.ntdetail h3{margin:18px 0 8px;font-size:14px}
+.ntrule{display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--line)}.ntrule small{display:block;color:var(--muted)}
+.ntform{display:flex;gap:8px;flex-wrap:wrap;align-items:center}.ntlbl{display:flex;align-items:center;gap:8px;font-weight:600}
+.ntnote{color:var(--muted);font-size:12.5px;line-height:1.6;margin:0}
+#progress,#progress.on{display:none}
 </style>
 </head>
 <body>
+<div class="splash" id="splash" role="status" aria-live="polite"><div class="box"><div class="logo"><i></i><i></i><i></i><b><svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round"><path d="M2 8.8a15 15 0 0 1 20 0"/><path d="M5 12.5a10 10 0 0 1 14 0"/><path d="M8.5 16a5 5 0 0 1 7 0"/><circle cx="12" cy="19.5" r="1" fill="#fff"/></svg></b></div><h1>WiFi Booster Pro</h1><p id="splashMsg">กำลังเตรียมความพร้อมโปรแกรม</p><div class="dots"><span></span><span></span><span></span></div></div></div>
 <div id="app">
   <nav id="nav"></nav>
   <div class="main">

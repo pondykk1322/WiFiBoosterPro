@@ -257,6 +257,353 @@ function Speed-Finish($down, $up, $ping, $jit, $loaded) {
     try { Add-Content -LiteralPath (Speed-Hist-File) -Value ("{0},{1},{2},{3},{4}" -f (Get-Date).ToString('yyyy-MM-dd HH:mm'), $down, $up, $ping, $jit) -Encoding UTF8 } catch {}
     Log "✔ วัดความเร็ว: ดาวน์โหลด $down Mbps อัปโหลด $up Mbps ปิง $ping ms"
 }
+# =====================================================================
+# Network Traffic (คล้าย NetLimiter) — อ่านทราฟฟิก TCP ต่อโปรเซสจาก TCP extended stats ของ Windows (ไม่ใช้ไดรเวอร์)
+# บล็อกด้วย Windows Firewall, จำกัดอัปโหลด/ตั้งลำดับความสำคัญ (DSCP) ด้วย QoS policy ต้องใช้สิทธิ์ผู้ดูแลระบบ
+# ข้อจำกัด: นับเฉพาะ TCP แบบ IPv4 / จำกัดความเร็วดาวน์โหลดต่อแอปทำไม่ได้ด้วยกลไกของ Windows
+# =====================================================================
+$global:NtCs = @'
+using System;
+using System.Collections.Generic;
+using System.Runtime.InteropServices;
+using System.Text;
+public class WbConn { public uint Pid; public uint State; public string La; public int Lp; public string Ra; public int Rp; public long DIn; public long DOut; public long TIn; public long TOut; }
+public static class WbNet
+{
+    [StructLayout(LayoutKind.Sequential)] struct Row { public uint state, la, lp, ra, rp; }
+    [DllImport("iphlpapi.dll")] static extern uint GetExtendedTcpTable(IntPtr t, ref int size, bool order, int af, int cls, uint res);
+    [DllImport("iphlpapi.dll")] static extern uint SetPerTcpConnectionEStats(ref Row r, int type, byte[] rw, uint v, uint sz, uint off);
+    [DllImport("iphlpapi.dll")] static extern uint GetPerTcpConnectionEStats(ref Row r, int type, IntPtr rw, uint rwv, uint rws, IntPtr ros, uint rosv, uint ross, IntPtr rod, uint rodv, uint rods);
+    [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint acc, bool inh, uint pid);
+    [DllImport("kernel32.dll")] static extern bool CloseHandle(IntPtr h);
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr h, uint flags, StringBuilder sb, ref int size);
+    static Dictionary<string, long[]> prev = new Dictionary<string, long[]>();
+    static HashSet<string> enabled = new HashSet<string>();
+    static Dictionary<uint, string> paths = new Dictionary<uint, string>();
+    public static string PathOf(uint pid)
+    {
+        string p;
+        if (paths.TryGetValue(pid, out p)) return p;
+        p = "";
+        if (pid > 4)
+        {
+            IntPtr h = OpenProcess(0x1000, false, pid);
+            if (h != IntPtr.Zero)
+            {
+                try { StringBuilder sb = new StringBuilder(1024); int n = sb.Capacity; if (QueryFullProcessImageName(h, 0, sb, ref n)) p = sb.ToString(); }
+                finally { CloseHandle(h); }
+            }
+        }
+        paths[pid] = p;
+        return p;
+    }
+    static int Port(uint p) { return (int)(((p & 0xFF) << 8) | ((p >> 8) & 0xFF)); }
+    public static List<WbConn> Poll()
+    {
+        List<WbConn> res = new List<WbConn>();
+        int size = 0;
+        GetExtendedTcpTable(IntPtr.Zero, ref size, false, 2, 5, 0);
+        if (size <= 0) return res;
+        IntPtr buf = Marshal.AllocHGlobal(size + 64);
+        IntPtr rod = Marshal.AllocHGlobal(256);
+        HashSet<string> seen = new HashSet<string>();
+        HashSet<uint> pids = new HashSet<uint>();
+        try
+        {
+            if (GetExtendedTcpTable(buf, ref size, false, 2, 5, 0) != 0) return res;
+            int n = Marshal.ReadInt32(buf);
+            for (int i = 0; i < n; i++)
+            {
+                IntPtr p = new IntPtr(buf.ToInt64() + 4 + i * 24);
+                Row r = new Row();
+                r.state = (uint)Marshal.ReadInt32(p, 0); r.la = (uint)Marshal.ReadInt32(p, 4); r.lp = (uint)Marshal.ReadInt32(p, 8);
+                r.ra = (uint)Marshal.ReadInt32(p, 12); r.rp = (uint)Marshal.ReadInt32(p, 16);
+                uint pid = (uint)Marshal.ReadInt32(p, 20);
+                pids.Add(pid);
+                if (r.state == 2 || r.state == 12 || r.ra == 0) continue;
+                string key = r.la + ":" + r.lp + "-" + r.ra + ":" + r.rp;
+                seen.Add(key);
+                if (!enabled.Contains(key)) { try { SetPerTcpConnectionEStats(ref r, 1, new byte[] { 1 }, 0, 1, 0); } catch (Exception) { } enabled.Add(key); }
+                for (int z = 0; z < 32; z++) Marshal.WriteInt64(rod, z * 8, 0);
+                uint rc;
+                try { rc = GetPerTcpConnectionEStats(ref r, 1, IntPtr.Zero, 0, 0, IntPtr.Zero, 0, 0, rod, 0, 256); } catch (Exception) { continue; }
+                if (rc != 0) continue;
+                long dout = Marshal.ReadInt64(rod, 0), din = Marshal.ReadInt64(rod, 16);
+                long[] pv;
+                long ddin, ddout;
+                if (prev.TryGetValue(key, out pv)) { ddin = Math.Max(0, din - pv[0]); ddout = Math.Max(0, dout - pv[1]); }
+                else { ddin = din; ddout = dout; }
+                prev[key] = new long[] { din, dout };
+                WbConn c = new WbConn();
+                c.Pid = pid; c.State = r.state;
+                c.La = new System.Net.IPAddress(r.la).ToString(); c.Lp = Port(r.lp);
+                c.Ra = new System.Net.IPAddress(r.ra).ToString(); c.Rp = Port(r.rp);
+                c.DIn = ddin; c.DOut = ddout; c.TIn = din; c.TOut = dout;
+                res.Add(c);
+            }
+        }
+        finally { Marshal.FreeHGlobal(buf); Marshal.FreeHGlobal(rod); }
+        List<string> gone = new List<string>();
+        foreach (string k in prev.Keys) if (!seen.Contains(k)) gone.Add(k);
+        foreach (string k in gone) { prev.Remove(k); enabled.Remove(k); }
+        List<uint> gp = new List<uint>();
+        foreach (uint k in paths.Keys) if (!pids.Contains(k)) gp.Add(k);
+        foreach (uint k in gp) paths.Remove(k);
+        return res;
+    }
+}
+'@
+
+function Nt-RulesFile { Join-Path $global:DataRoot 'traffic-rules.json' }
+function Nt-UsageFile { Join-Path $global:DataRoot 'traffic-usage.json' }
+function Nt-Hash([string]$s) {
+    $sha = [Security.Cryptography.SHA1]::Create()
+    $b = $sha.ComputeHash([Text.Encoding]::UTF8.GetBytes($s))
+    return (($b | ForEach-Object { $_.ToString('x2') }) -join '').Substring(0, 10)
+}
+function Nt-Load {
+    try { $t = Get-Content -LiteralPath (Nt-RulesFile) -Raw -Encoding UTF8 -ErrorAction Stop; if (-not $t.Trim()) { return @() }; $a = $t | ConvertFrom-Json; if ($null -eq $a) { return @() }; return @($a) } catch { return @() }
+}
+function Nt-Save($rules) {
+    New-Item -ItemType Directory -Force -Path $global:DataRoot | Out-Null
+    $json = ConvertTo-Json -InputObject @($rules) -Depth 4
+    [IO.File]::WriteAllText((Nt-RulesFile), $json, (New-Object Text.UTF8Encoding($false)))
+}
+function Nt-LoadUsage {
+    $u = @{}
+    try {
+        $o = (Get-Content -LiteralPath (Nt-UsageFile) -Raw -Encoding UTF8 -ErrorAction Stop) | ConvertFrom-Json
+        foreach ($p in $o.PSObject.Properties) { $u[$p.Name] = @{ used = [long]$p.Value.used; period = "" + $p.Value.period; notified = [bool]$p.Value.notified; blocked = [bool]$p.Value.blocked } }
+    } catch {}
+    return $u
+}
+function Nt-SaveUsage($u) {
+    try { New-Item -ItemType Directory -Force -Path $global:DataRoot | Out-Null; [IO.File]::WriteAllText((Nt-UsageFile), (ConvertTo-Json -InputObject $u -Depth 3), (New-Object Text.UTF8Encoding($false))) } catch {}
+}
+function Nt-Clean($o) {
+    $kind = if ("" + $o.kind -eq 'net') { 'net' } else { 'app' }
+    $r = [ordered]@{ kind = $kind; id = ''; name = ''; path = ''; ulOn = $false; ulKB = 0; prio = 'normal'; block = $false; qOn = $false; qMB = 0; qAct = 'notify'; qPeriod = 'none'; ip = ''; port = 0; proto = 'any'; act = 'block' }
+    if ($kind -eq 'app') {
+        $p = "" + $o.path
+        if ($p -notmatch '^[A-Za-z]:\\[^<>"|?*\r\n]{1,240}\.exe$' -or -not (Test-Path -LiteralPath $p -PathType Leaf)) { Log '✘ ไม่พบไฟล์โปรแกรมที่ระบุ'; return $null }
+        $win = ("" + $env:SystemRoot).TrimEnd('\') + '\'
+        $home_ = ("" + $env:WB_HOME).TrimEnd('\') + '\'
+        if ($p.StartsWith($win, [StringComparison]::OrdinalIgnoreCase)) { Log '✘ โปรแกรมของระบบ Windows ตั้งกฎไม่ได้ (ป้องกันไม่ให้เครื่องใช้งานไม่ได้)'; return $null }
+        if ($env:WB_HOME -and $p.StartsWith($home_, [StringComparison]::OrdinalIgnoreCase)) { Log '✘ ตั้งกฎกับตัวโปรแกรมนี้เองไม่ได้'; return $null }
+        $r.path = $p; $r.name = [IO.Path]::GetFileName($p); $r.id = 'a-' + (Nt-Hash $p.ToLower())
+    } else {
+        $ip = ("" + $o.ip).Trim(); $port = 0
+        try { $port = [int]$o.port } catch {}
+        if ($ip -and $ip -notmatch '^(\d{1,3}\.){3}\d{1,3}(/\d{1,2})?$') { Log '✘ รูปแบบ IP ไม่ถูกต้อง (เช่น 1.2.3.4 หรือ 10.0.0.0/8)'; return $null }
+        if ($ip) { foreach ($oc in ($ip -split '[./]')[0..3]) { if ([int]$oc -gt 255) { Log '✘ รูปแบบ IP ไม่ถูกต้อง'; return $null } } }
+        if ($port -lt 0 -or $port -gt 65535) { Log '✘ พอร์ตต้องอยู่ระหว่าง 1-65535'; return $null }
+        if (-not $ip -and $port -eq 0) { Log '✘ ต้องระบุ IP หรือพอร์ตอย่างน้อยหนึ่งอย่าง'; return $null }
+        $proto = ("" + $o.proto).ToLower(); if ($proto -notin 'tcp', 'udp', 'any') { $proto = 'any' }
+        if ($port -gt 0 -and $proto -eq 'any') { $proto = 'tcp' }
+        $nm = ("" + $o.name).Trim(); if ($nm -notmatch '^[\w .\-]{1,40}$') { $nm = if ($ip) { $ip } else { 'พอร์ต ' + $port } ; if ($port -gt 0 -and $ip) { $nm += ':' + $port } }
+        $r.ip = $ip; $r.port = $port; $r.proto = $proto; $r.name = $nm
+        $r.act = if ("" + $o.act -eq 'limit') { 'limit' } else { 'block' }
+        $r.id = 'n-' + (Nt-Hash ("$ip|$port|$proto"))
+    }
+    $r.ulOn = [bool]$o.ulOn
+    $kb = 0; try { $kb = [int]$o.ulKB } catch {}
+    $r.ulKB = [Math]::Max(0, [Math]::Min(1048576, $kb))
+    if ($r.ulOn -and $r.ulKB -lt 1) { $r.ulOn = $false }
+    $pr = ("" + $o.prio).ToLower(); $r.prio = if ($pr -in 'low', 'normal', 'high', 'critical') { $pr } else { 'normal' }
+    $r.block = [bool]$o.block
+    if ($kind -eq 'app') {
+        $r.qOn = [bool]$o.qOn
+        $mb = 0L; try { $mb = [long]$o.qMB } catch {}
+        $r.qMB = [Math]::Max(0, [Math]::Min(10485760, $mb)); if ($r.qOn -and $r.qMB -lt 1) { $r.qOn = $false }
+        $r.qAct = if ("" + $o.qAct -eq 'block') { 'block' } else { 'notify' }
+        $pd = ("" + $o.qPeriod).ToLower(); $r.qPeriod = if ($pd -in 'day', 'month') { $pd } else { 'none' }
+    }
+    return $r
+}
+function Nt-Remove($id) {
+    if ($id -notmatch '^[an]-[0-9a-f]{10}$') { return }
+    Remove-NetQosPolicy -Name ('WBP-NT-' + $id) -Confirm:$false -ErrorAction SilentlyContinue
+    Remove-NetFirewallRule -Name ('WBP-NT-' + $id + '-out') -ErrorAction SilentlyContinue
+    Remove-NetFirewallRule -Name ('WBP-NT-' + $id + '-in') -ErrorAction SilentlyContinue
+}
+function Nt-Apply($r, [bool]$quotaBlocked) {
+    $id = "" + $r.id
+    Nt-Remove $id
+    $isNet = ("" + $r.kind) -eq 'net'
+    $doBlock = if ($isNet) { ("" + $r.act) -eq 'block' } else { ([bool]$r.block) -or $quotaBlocked }
+    $errs = $false
+    if ($doBlock) {
+        try {
+            $fw = @{ Name = ('WBP-NT-' + $id + '-out'); DisplayName = ('WiFi Booster Pro: บล็อก ' + $r.name); Group = 'WiFiBoosterPro-Traffic'; Direction = 'Outbound'; Action = 'Block'; Enabled = 'True'; Profile = 'Any' }
+            if ($isNet) {
+                if ($r.ip) { $fw.RemoteAddress = $r.ip }
+                if ([int]$r.port -gt 0) { $fw.RemotePort = [int]$r.port }
+                if ($r.proto -ne 'any') { $fw.Protocol = ("" + $r.proto).ToUpper() }
+            } else { $fw.Program = $r.path }
+            New-NetFirewallRule @fw | Out-Null
+            if (-not $isNet) {
+                $fi = @{ Name = ('WBP-NT-' + $id + '-in'); DisplayName = ('WiFi Booster Pro: บล็อกขาเข้า ' + $r.name); Group = 'WiFiBoosterPro-Traffic'; Direction = 'Inbound'; Action = 'Block'; Enabled = 'True'; Profile = 'Any'; Program = $r.path }
+                New-NetFirewallRule @fi | Out-Null
+            }
+        } catch { Log ('✘ สร้างกฎบล็อกไม่สำเร็จ: ' + $_.Exception.Message); $errs = $true }
+        return (-not $errs)
+    }
+    $limit = [bool]$r.ulOn -and ([int]$r.ulKB -gt 0)
+    $dscp = switch ("" + $r.prio) { 'low' { 8 } 'high' { 34 } 'critical' { 46 } default { -1 } }
+    if ($limit -or $dscp -ge 0) {
+        try {
+            $q = @{ Name = ('WBP-NT-' + $id); NetworkProfile = 'All' }
+            if ($isNet) {
+                if ($r.ip) { $q.IPDstPrefixMatchCondition = $(if ($r.ip -match '/') { $r.ip } else { $r.ip + '/32' }) }
+                if ([int]$r.port -gt 0) { $q.IPDstPortMatchCondition = [int]$r.port }
+                $q.IPProtocolMatchCondition = $(switch ("" + $r.proto) { 'tcp' { 'TCP' } 'udp' { 'UDP' } default { 'Both' } })
+            } else { $q.AppPathNameMatchCondition = $r.path }
+            if ($limit) { $q.ThrottleRateActionBitsPerSecond = [uint64]([int]$r.ulKB * 8192) }
+            if ($dscp -ge 0) { $q.DSCPAction = $dscp }
+            New-NetQosPolicy @q | Out-Null
+        } catch { Log ('✘ สร้างนโยบาย QoS ไม่สำเร็จ: ' + $_.Exception.Message); $errs = $true }
+    }
+    return (-not $errs)
+}
+function Nt-List {
+    $rules = Nt-Load; $u = Nt-LoadUsage; $out = @()
+    foreach ($r in $rules) {
+        $x = [ordered]@{}
+        foreach ($p in $r.PSObject.Properties) { $x[$p.Name] = $p.Value }
+        $us = $u["" + $r.id]
+        $x.used = if ($us) { [long]$us.used } else { 0 }
+        $x.qBlocked = if ($us) { [bool]$us.blocked } else { $false }
+        $out += , $x
+    }
+    Emit 'NTR' @((ConvertTo-Json -InputObject @($out) -Compress -Depth 4))
+}
+function Nt-RuleSet([string]$json) {
+    try { $o = $json | ConvertFrom-Json } catch { Log '✘ อ่านข้อมูลกฎไม่ได้'; return }
+    $r = Nt-Clean $o
+    if (-not $r) { Nt-List; return }
+    $rules = @(Nt-Load | Where-Object { "" + $_.id -ne $r.id })
+    $u = Nt-LoadUsage; $qb = $false; if ($u[$r.id]) { $qb = [bool]$u[$r.id].blocked }
+    if (-not $r.qOn -and $qb) { $qb = $false; $u[$r.id].blocked = $false; Nt-SaveUsage $u }
+    $isDefault = (-not $r.ulOn) -and ($r.prio -eq 'normal') -and (-not $r.block) -and (-not $r.qOn) -and ($r.kind -eq 'app')
+    if ($isDefault) { Nt-Remove $r.id; Log ('✔ ล้างกฎของ ' + $r.name) }
+    else {
+        $rules += [pscustomobject]$r
+        if (Nt-Apply $r $qb) { Log ('✔ บันทึกและใช้กฎของ ' + $r.name + ' แล้ว') }
+    }
+    Nt-Save $rules
+    Nt-List
+}
+function Nt-RuleDel([string]$id) {
+    if ($id -notmatch '^[an]-[0-9a-f]{10}$') { return }
+    Nt-Remove $id
+    Nt-Save @(Nt-Load | Where-Object { "" + $_.id -ne $id })
+    $u = Nt-LoadUsage; if ($u.ContainsKey($id)) { $u.Remove($id); Nt-SaveUsage $u }
+    Log '✔ ลบกฎแล้ว'
+    Nt-List
+}
+function Nt-QuotaReset([string]$id) {
+    if ($id -notmatch '^[an]-[0-9a-f]{10}$') { return }
+    $u = Nt-LoadUsage
+    $u[$id] = @{ used = 0; period = ''; notified = $false; blocked = $false }
+    Nt-SaveUsage $u
+    try { Add-Content -LiteralPath (Join-Path $global:DataRoot 'traffic-reset.txt') -Value $id -Encoding ASCII } catch {}
+    $r = Nt-Load | Where-Object { "" + $_.id -eq $id } | Select-Object -First 1
+    if ($r) { [void](Nt-Apply $r $false) }
+    Log '✔ รีเซ็ตโควตาแล้ว'
+    Nt-List
+}
+function Nt-RulesClear {
+    try { Get-NetQosPolicy -ErrorAction SilentlyContinue | Where-Object { $_.Name -like 'WBP-NT-*' } | ForEach-Object { Remove-NetQosPolicy -Name $_.Name -Confirm:$false -ErrorAction SilentlyContinue } } catch {}
+    try { Remove-NetFirewallRule -Group 'WiFiBoosterPro-Traffic' -ErrorAction SilentlyContinue } catch {}
+    foreach ($f in (Nt-RulesFile), (Nt-UsageFile)) { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+    Log '✔ ลบกฎทราฟฟิกทั้งหมดของโปรแกรมนี้แล้ว'
+    Nt-List
+}
+function Nt-Select([string]$path) {
+    $f = Join-Path $global:DataRoot 'traffic-sel.txt'
+    New-Item -ItemType Directory -Force -Path $global:DataRoot | Out-Null
+    if ($path -and $path -match '^[A-Za-z]:\\[^<>"|?*\r\n]{1,240}$') { [IO.File]::WriteAllText($f, $path, (New-Object Text.UTF8Encoding($false))) }
+    else { Remove-Item -LiteralPath $f -Force -ErrorAction SilentlyContinue }
+}
+function Nt-Icon([string]$path) {
+    try {
+        Add-Type -AssemblyName System.Drawing
+        $ic = [Drawing.Icon]::ExtractAssociatedIcon($path)
+        if (-not $ic) { return '' }
+        $bm = New-Object Drawing.Bitmap 24, 24
+        $g = [Drawing.Graphics]::FromImage($bm); $g.InterpolationMode = 'HighQualityBicubic'; $g.DrawImage($ic.ToBitmap(), 0, 0, 24, 24); $g.Dispose()
+        $ms = New-Object IO.MemoryStream; $bm.Save($ms, [Drawing.Imaging.ImageFormat]::Png)
+        return [Convert]::ToBase64String($ms.ToArray())
+    } catch { return '' }
+}
+function Run-Traffic {
+    try { Add-Type -TypeDefinition $global:NtCs -ErrorAction Stop } catch { if (-not ([System.Management.Automation.PSTypeName]'WbNet').Type) { Emit 'NTERR' @('เริ่มตัวอ่านทราฟฟิกไม่ได้: ' + $_.Exception.Message); return } }
+    Log '🛰 ตัวอ่านทราฟฟิกเริ่มทำงาน (นับเฉพาะ TCP แบบ IPv4)'
+    $icons = @{}; $cum = @{}; $rules = @(Nt-Load); $rulesTime = [datetime]::MinValue; $usage = Nt-LoadUsage; $dirty = $false; $tick = 0
+    $selFile = Join-Path $global:DataRoot 'traffic-sel.txt'; $resetFile = Join-Path $global:DataRoot 'traffic-reset.txt'
+    $last = [Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+        $dt = [Math]::Max(0.2, $last.Elapsed.TotalSeconds); $last.Restart()
+        $tick++
+        try {
+            if (($tick % 4) -eq 1) { $rules = @(Nt-Load) }
+            if (Test-Path -LiteralPath $resetFile) {
+                foreach ($rid in (Get-Content -LiteralPath $resetFile -ErrorAction SilentlyContinue)) { if ($rid -match '^[an]-[0-9a-f]{10}$') { $usage[$rid] = @{ used = 0; period = ''; notified = $false; blocked = $false }; $dirty = $true } }
+                Remove-Item -LiteralPath $resetFile -Force -ErrorAction SilentlyContinue
+            }
+            $sel = ''; if (Test-Path -LiteralPath $selFile) { try { $sel = (Get-Content -LiteralPath $selFile -Raw -Encoding UTF8).Trim() } catch {} }
+            $conns = [WbNet]::Poll()
+            $agg = @{}; $totDl = 0.0; $totUl = 0.0
+            foreach ($c in $conns) {
+                $p = [WbNet]::PathOf($c.Pid)
+                $key = if ($p) { $p.ToLower() } else { 'pid:' + $c.Pid }
+                $a = $agg[$key]
+                if (-not $a) { $nm = if ($p) { [IO.Path]::GetFileName($p) } elseif ($c.Pid -eq 4) { 'System' } else { 'PID ' + $c.Pid }; $a = @{ path = $p; name = $nm; pids = New-Object 'System.Collections.Generic.HashSet[uint32]'; din = 0L; dout = 0L; n = 0 }; $agg[$key] = $a }
+                [void]$a.pids.Add($c.Pid); $a.din += $c.DIn; $a.dout += $c.DOut; $a.n++
+                $totDl += $c.DIn; $totUl += $c.DOut
+            }
+            Emit 'NTT' @([int][DateTimeOffset]::UtcNow.ToUnixTimeSeconds(), [long]($totDl / $dt), [long]($totUl / $dt))
+            foreach ($key in $agg.Keys) {
+                $a = $agg[$key]
+                if (-not $cum.ContainsKey($key)) { $cum[$key] = @(0L, 0L) }
+                $cum[$key][0] += $a.din; $cum[$key][1] += $a.dout
+                if ($a.path -and -not $icons.ContainsKey($key)) { $icons[$key] = $true; $b = Nt-Icon $a.path; if ($b) { Emit 'NTI' @($a.path, $b) } }
+                Emit 'NTP' @($a.path, $a.name, (($a.pids | Sort-Object) -join ','), [long]($a.din / $dt), [long]($a.dout / $dt), $a.n, $cum[$key][0], $cum[$key][1])
+                # โควตา
+                if ($a.path) {
+                    foreach ($r in $rules) {
+                        if (("" + $r.kind) -ne 'app' -or -not $r.qOn -or ("" + $r.path).ToLower() -ne $key) { continue }
+                        $id = "" + $r.id
+                        $pd = switch ("" + $r.qPeriod) { 'day' { (Get-Date).ToString('yyyy-MM-dd') } 'month' { (Get-Date).ToString('yyyy-MM') } default { '' } }
+                        if (-not $usage.ContainsKey($id)) { $usage[$id] = @{ used = 0; period = $pd; notified = $false; blocked = $false } }
+                        $us = $usage[$id]
+                        if ($us.period -ne $pd) { $us.used = 0; $us.period = $pd; $us.notified = $false; if ($us.blocked) { $us.blocked = $false; [void](Nt-Apply $r $false) } }
+                        $us.used = [long]$us.used + $a.din + $a.dout; $dirty = $true
+                        $lim = [long]$r.qMB * 1048576
+                        if ($us.used -ge $lim -and -not $us.notified) {
+                            $us.notified = $true
+                            if (("" + $r.qAct) -eq 'block') { $us.blocked = $true; [void](Nt-Apply $r $true) }
+                            Emit 'NTQ' @($id, $r.name, $us.used, $lim, $r.qAct)
+                        }
+                    }
+                }
+            }
+            if ($sel) {
+                $sk = $sel.ToLower(); $pidsSel = @{}
+                foreach ($c in $conns) {
+                    $p = [WbNet]::PathOf($c.Pid)
+                    if ($p -and $p.ToLower() -eq $sk) { $pidsSel[$c.Pid] = $true; Emit 'NTC' @($sel, $c.Pid, 'TCP', $c.La, $c.Lp, $c.Ra, $c.Rp, $c.State, [long]($c.DIn / $dt), [long]($c.DOut / $dt), $c.TIn, $c.TOut) }
+                }
+                if (($tick % 3) -eq 0) {
+                    foreach ($sp in $pidsSel.Keys) { try { foreach ($ue in (Get-NetUDPEndpoint -OwningProcess ([int]$sp) -ErrorAction SilentlyContinue | Select-Object -First 30)) { Emit 'NTC' @($sel, $sp, 'UDP', $ue.LocalAddress, $ue.LocalPort, '', 0, 0, 0, 0, 0, 0) } } catch {} }
+                }
+            }
+            if ($dirty -and ($tick % 10) -eq 0) { Nt-SaveUsage $usage; $dirty = $false }
+        } catch { Emit 'NTERR' @('ตัวอ่านทราฟฟิกสะดุด: ' + $_.Exception.Message) }
+        $wait = 1000 - [int]$last.ElapsedMilliseconds; if ($wait -gt 50) { Start-Sleep -Milliseconds $wait }
+    }
+}
+
 function Find-Ookla {
     $cands = @()
     try { $c = Get-Command 'speedtest.exe' -ErrorAction SilentlyContinue | Select-Object -First 1; if ($c) { $cands += $c.Source } } catch {}
@@ -330,20 +677,6 @@ function Winget-Install([string]$id) {
 function Refresh-Path {
     try { $env:Path = [Environment]::GetEnvironmentVariable('Path', 'Machine') + ';' + [Environment]::GetEnvironmentVariable('Path', 'User') } catch {}
 }
-function Find-Iperf {
-    $cands = @()
-    try { $c = Get-Command 'iperf3.exe' -ErrorAction SilentlyContinue | Select-Object -First 1; if ($c) { $cands += $c.Source } } catch {}
-    $cands += (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\iperf3.exe'), (Join-Path $env:ProgramFiles 'WinGet\Links\iperf3.exe')
-    foreach ($root in @((Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages'), (Join-Path $env:ProgramFiles 'WinGet\Packages'))) {
-        try { foreach ($d in (Get-ChildItem -LiteralPath $root -Directory -Filter 'ar51an.iPerf3*' -ErrorAction SilentlyContinue)) { $cands += (Get-ChildItem -LiteralPath $d.FullName -Recurse -Filter 'iperf3.exe' -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName) } } catch {}
-    }
-    foreach ($c in $cands) {
-        if ($c -and (Test-Path -LiteralPath $c)) {
-            try { $v = (& $c --version 2>&1 | Out-String); if ($v -match 'iperf') { return $c } } catch {}
-        }
-    }
-    return ''
-}
 function Find-Fast {
     Refresh-Path
     $cands = @()
@@ -382,19 +715,18 @@ function Install-FastCli {
     return 'ok'
 }
 function Tool-Find([string]$id) {
-    switch ($id) { 'ookla' { return (Find-Ookla) } 'fastcli' { return (Find-Fast) } 'iperf' { return (Find-Iperf) } default { return '' } }
+    switch ($id) { 'ookla' { return (Find-Ookla) } 'fastcli' { return (Find-Fast) } default { return '' } }
 }
 function Tool-Check([string]$id) {
-    if ($id -notmatch '^(ookla|fastcli|iperf)$') { return }
+    if ($id -notmatch '^(ookla|fastcli)$') { return }
     Emit 'SPD' @('have', $id, $(if (Tool-Find $id) { '1' } else { '0' }))
 }
 function Tool-Install([string]$id) {
-    if ($id -notmatch '^(ookla|fastcli|iperf)$') { return }
+    if ($id -notmatch '^(ookla|fastcli)$') { return }
     if (Tool-Find $id) { Emit 'SPD' @('have', $id, '1'); return }
     $r = 'fail'
     switch ($id) {
         'ookla' { $r = Install-Ookla }
-        'iperf' { $r = Winget-Install 'ar51an.iPerf3' }
         'fastcli' { $r = Install-FastCli }
     }
     if (Tool-Find $id) { Log '✔ ติดตั้งเครื่องมือเรียบร้อย พร้อมใช้งานแล้ว'; Emit 'SPD' @('have', $id, '1') }
@@ -415,7 +747,33 @@ function Speed-FastCli {
         $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
         $pr = [Diagnostics.Process]::Start($psi)
         $o = $pr.StandardOutput.ReadToEndAsync(); $er = $pr.StandardError.ReadToEndAsync()
-        if (-not $pr.WaitForExit(240000)) { try { $pr.Kill() } catch {}; Emit 'SPD' @('error', 'fast-cli ใช้เวลานานเกินไป'); return }
+        # fast-cli พิมพ์ผลตอนจบอย่างเดียว (ขับ Chrome ซ่อนไว้) จึงอ่านความเร็วสดจากตัวนับไบต์ของการ์ดเน็ตระหว่างรอ เพื่อให้เกจเดินจริง
+        # ค่าสดนี้รวมทราฟฟิกอื่นในเครื่องด้วย ส่วนตัวเลขสุดท้ายมาจาก Fast.com
+        $nics = @([Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() | Where-Object { $_.OperationalStatus -eq 'Up' -and $_.NetworkInterfaceType -ne 'Loopback' -and $_.NetworkInterfaceType -ne 'Tunnel' })
+        $snap = @{}; foreach ($n in $nics) { try { $st = $n.GetIPv4Statistics(); $snap[$n.Id] = @($st.BytesReceived, $st.BytesSent) } catch {} }
+        $sw = [Diagnostics.Stopwatch]::StartNew(); $last = 0.0; $ema = 0.0; $curPhase = ''
+        while (-not $pr.HasExited) {
+            Start-Sleep -Milliseconds 400
+            if ($sw.Elapsed.TotalSeconds -gt 240) { try { $pr.Kill() } catch {}; Emit 'SPD' @('error', 'fast-cli ใช้เวลานานเกินไป'); return }
+            $now = $sw.Elapsed.TotalSeconds; $dt = $now - $last; if ($dt -le 0) { continue }; $last = $now
+            $bestRx = 0.0; $bestTx = 0.0
+            foreach ($n in $nics) {
+                try {
+                    $st = $n.GetIPv4Statistics(); $p0 = $snap[$n.Id]; if (-not $p0) { continue }
+                    $rx = ($st.BytesReceived - $p0[0]) * 8 / $dt / 1e6; $tx = ($st.BytesSent - $p0[1]) * 8 / $dt / 1e6
+                    $snap[$n.Id] = @($st.BytesReceived, $st.BytesSent)
+                    if (($rx + $tx) -gt ($bestRx + $bestTx)) { $bestRx = $rx; $bestTx = $tx }
+                } catch {}
+            }
+            $ph = if ($bestRx -ge 1 -and $bestRx -ge ($bestTx * 2)) { 'down' } elseif ($bestTx -ge 1 -and $bestTx -ge ($bestRx * 2)) { 'up' } else { '' }
+            if ($ph) {
+                if ($ph -ne $curPhase) { $curPhase = $ph; $ema = 0.0; Emit 'SPD' @('phase', $ph, 0, 0) }
+                $v = if ($ph -eq 'down') { $bestRx } else { $bestTx }
+                $ema = if ($ema -le 0) { $v } else { $ema * 0.6 + $v * 0.4 }
+                Emit 'SPD' @('tick', $ph, [Math]::Round($ema, 1), [Math]::Min(95, [int]($now * 2.5)))
+            }
+        }
+        $pr.WaitForExit()
         $m = [regex]::Match(("" + $o.Result), '\{[\s\S]*\}')
         if (-not $m.Success) { Log ('✘ fast-cli ไม่ส่งผลลัพธ์: ' + ("" + $er.Result).Trim()); Emit 'SPD' @('error', 'fast-cli ทำงานไม่สำเร็จ (ตรวจว่าเน็ตใช้ได้ ดูรายละเอียดในบันทึกการทำงาน)'); return }
         $j = $m.Value | ConvertFrom-Json
@@ -426,42 +784,6 @@ function Speed-FastCli {
         $loaded = if ($null -ne $j.bufferBloat) { [int][Math]::Round([double]$j.bufferBloat) } else { -1 }
         Speed-Finish $down $up $ping 0 $loaded
     } catch { Emit 'SPD' @('error', 'fast-cli ทำงานไม่สำเร็จ: ' + $_.Exception.Message) }
-}
-function Speed-Iperf([string]$target) {
-    $parts = $target -split ':'
-    $h = if ($parts.Count -ge 2) { $parts[1] } else { '' }
-    $port = if ($parts.Count -ge 3) { $parts[2] } else { '5201' }
-    if ($h -notmatch '^[A-Za-z0-9]([A-Za-z0-9.-]{0,98}[A-Za-z0-9])?$' -or $port -notmatch '^\d{1,5}$' -or [int]$port -lt 1 -or [int]$port -gt 65535) { Emit 'SPD' @('error', 'ชื่อเซิร์ฟเวอร์หรือพอร์ต iperf ไม่ถูกต้อง (ใช้ตัวอักษร ตัวเลข จุด และขีดเท่านั้น)'); return }
-    $exe = Find-Iperf
-    if (-not $exe) { Emit 'SPD' @('unavail', 'iperf', 'ยังไม่ได้ติดตั้ง iperf3'); return }
-    Emit 'SPD' @('phase', 'ping', 0, 3)
-    $rt = @(); try { $pg = New-Object Net.NetworkInformation.Ping; for ($i = 0; $i -lt 4; $i++) { $r = $pg.Send($h, 1500); if ($r.Status -eq 'Success') { $rt += [int]$r.RoundtripTime } } } catch {}
-    $ping = if ($rt.Count) { [int][Math]::Round(($rt | Measure-Object -Average).Average) } else { 0 }
-    $jit = if ($rt.Count -gt 1) { $d = @(); for ($i = 1; $i -lt $rt.Count; $i++) { $d += [Math]::Abs($rt[$i] - $rt[$i - 1]) }; [int][Math]::Round(($d | Measure-Object -Average).Average) } else { 0 }
-    Emit 'SPD' @('ping', $ping, $jit, 'icmp')
-    $run = {
-        param($rev)
-        $psi = New-Object Diagnostics.ProcessStartInfo
-        $psi.FileName = $exe
-        $psi.Arguments = '-c ' + $h + ' -p ' + $port + ' -P 4 -t 6 -J' + $(if ($rev) { ' -R' } else { '' })
-        $psi.UseShellExecute = $false; $psi.CreateNoWindow = $true; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true
-        $pr = [Diagnostics.Process]::Start($psi)
-        $o = $pr.StandardOutput.ReadToEndAsync(); $null = $pr.StandardError.ReadToEndAsync()
-        if (-not $pr.WaitForExit(45000)) { try { $pr.Kill() } catch {}; return @{ err = 'หมดเวลา' } }
-        try { $j = ("" + $o.Result) | ConvertFrom-Json } catch { return @{ err = 'อ่านผลไม่ได้' } }
-        if ($j.error) { return @{ err = ("" + $j.error) -replace '[^\x20-\x7E]', '' } }
-        $bps = if ($rev) { $j.end.sum_received.bits_per_second } else { $j.end.sum_sent.bits_per_second }
-        return @{ mbps = [Math]::Round([double]$bps / 1e6, 1) }
-    }
-    Emit 'SPD' @('phase', 'down', 0, 0)
-    $d = & $run $true
-    if ($d.err) { Emit 'SPD' @('error', 'iperf3 วัดดาวน์โหลดไม่สำเร็จ: ' + $d.err + ' (ลองเซิร์ฟเวอร์อื่นจากรายการที่ iperf.fr เพราะบางเซิร์ฟเวอร์เต็มหรือปิดอยู่)'); return }
-    Emit 'SPD' @('tick', 'down', $d.mbps, 100)
-    Emit 'SPD' @('phase', 'up', 0, 0)
-    $u = & $run $false
-    $upv = if ($u.err) { 0 } else { $u.mbps }
-    Emit 'SPD' @('server', $h)
-    Speed-Finish $d.mbps $upv $ping $jit -1
 }
 function Speed-Ookla([string]$mode) {
     $exe = Find-Ookla
@@ -505,7 +827,6 @@ function Speed-Ookla([string]$mode) {
 function Speed-Test([string]$mode, [string]$provider) {
     if ($provider -eq 'ookla') { Speed-Ookla $mode; return }
     if ($provider -eq 'fastcli') { Speed-FastCli; return }
-    if ($provider -like 'iperf:*') { Speed-Iperf $provider; return }
     $base = 'https://speed.cloudflare.com'
     $secs = if ($mode -eq 'saver') { 4 } else { 8 }
     $warm = if ($mode -eq 'saver') { 1.0 } else { 1.5 }
@@ -2601,6 +2922,13 @@ try {
         'info'      { $a = Get-TargetAdapter; if ($a) { Emit 'ADAPTER' @($a.InterfaceDescription, $a.Status, $(if (Test-IsLan $a) { 'lan' } else { 'wifi' })) } else { Emit 'ADAPTER' @('ไม่พบการ์ดเครือข่าย', '-', 'none') }; Send-Link }
         'upd_check' { Check-Update $a1 }
         'upd_install' { Upd-Install }
+        'nt_run' { Run-Traffic }
+        'nt_rule_set' { Nt-RuleSet $a1 }
+        'nt_rule_del' { Nt-RuleDel $a1 }
+        'nt_quota_reset' { Nt-QuotaReset $a1 }
+        'nt_rules_clear' { Nt-RulesClear }
+        'nt_rules_list' { Nt-List }
+        'nt_select' { Nt-Select $a1 }
         'tool_check' { Tool-Check $a1 }
         'tool_install' { Tool-Install $a1 }
         'preflight' { Run-Preflight }
@@ -2727,7 +3055,7 @@ try {
         default     { throw "ไม่รู้จักคำสั่ง: $action" }
     }
     if ($global:RecIp -and $action -in 'ip_all', 'ip_scan') { Emit 'REC' @($global:RecIp) }
-    if ($action -notin 'wd_run', 'mon_run', 'rules_run', 'vpn_run') { Send-Result }
+    if ($action -notin 'wd_run', 'mon_run', 'rules_run', 'vpn_run', 'nt_run') { Send-Result }
 } catch {
     Log "✘ ผิดพลาด: $($_.Exception.Message)"
     exit 1
