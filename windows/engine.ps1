@@ -1091,6 +1091,66 @@ function Speed-FastCli {
         Speed-Finish $down $up $ping 0 $loaded
     } catch { Emit 'SPD' @('error', 'fast-cli ทำงานไม่สำเร็จ: ' + $_.Exception.Message) }
 }
+function Win-CaBundle {
+    # สร้างไฟล์ใบรับรองจากที่เก็บใบรับรองของ Windows (รวมของที่แอนตี้ไวรัส/องค์กรติดตั้งไว้) ให้ Speedtest CLI ใช้ตรวจ HTTPS
+    try {
+        $f = Join-Path $global:DataRoot 'tools\ca-bundle.pem'
+        New-Item -ItemType Directory -Force -Path (Split-Path $f) | Out-Null
+        $sb = New-Object Text.StringBuilder; $seen = @{}
+        foreach ($loc in 'LocalMachine', 'CurrentUser') {
+            foreach ($nm in 'Root', 'CA') {
+                $st = New-Object Security.Cryptography.X509Certificates.X509Store($nm, $loc)
+                try {
+                    $st.Open('ReadOnly')
+                    foreach ($c in $st.Certificates) {
+                        if ($seen.ContainsKey($c.Thumbprint)) { continue }
+                        $seen[$c.Thumbprint] = 1
+                        [void]$sb.AppendLine('-----BEGIN CERTIFICATE-----')
+                        [void]$sb.AppendLine([Convert]::ToBase64String($c.RawData, 'InsertLineBreaks'))
+                        [void]$sb.AppendLine('-----END CERTIFICATE-----')
+                    }
+                } catch {} finally { $st.Close() }
+            }
+        }
+        if ($seen.Count -lt 5) { return '' }
+        [IO.File]::WriteAllText($f, $sb.ToString(), (New-Object Text.ASCIIEncoding))
+        return $f
+    } catch { return '' }
+}
+function Ookla-Run([string]$exe, [string]$extra) {
+    $res = @{ got = $false; down = 0.0; up = 0.0; ping = 0; jit = 0; loaded = -1; why = '' }
+    $psi = New-Object Diagnostics.ProcessStartInfo
+    $psi.FileName = $exe; $psi.Arguments = ('--accept-license --accept-gdpr -f jsonl -p no ' + $extra).Trim()
+    $psi.UseShellExecute = $false; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.CreateNoWindow = $true
+    $pr = [Diagnostics.Process]::Start($psi)
+    $errTask = $pr.StandardError.ReadToEndAsync(); $other = ''
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    while (-not $pr.StandardOutput.EndOfStream) {
+        $ln = $pr.StandardOutput.ReadLine()
+        if ($ln -and $ln[0] -ne '{') { $other = $ln }
+        if (-not $ln -or $ln[0] -ne '{') { continue }
+        try { $o = $ln | ConvertFrom-Json } catch { continue }
+        switch ("" + $o.type) {
+            'ping' { $res.ping = [int][Math]::Round([double]$o.ping.latency); $res.jit = [int][Math]::Round([double]$o.ping.jitter); Emit 'SPD' @('ping', $res.ping, $res.jit, 'ookla') }
+            'download' { Emit 'SPD' @('tick', 'down', [Math]::Round([double]$o.download.bandwidth * 8 / 1e6, 1), [int](100 * [double]$o.download.progress)) }
+            'upload' { Emit 'SPD' @('tick', 'up', [Math]::Round([double]$o.upload.bandwidth * 8 / 1e6, 1), [int](100 * [double]$o.upload.progress)) }
+            'result' {
+                $res.got = $true
+                $res.down = [Math]::Round([double]$o.download.bandwidth * 8 / 1e6, 1); $res.up = [Math]::Round([double]$o.upload.bandwidth * 8 / 1e6, 1)
+                $res.ping = [int][Math]::Round([double]$o.ping.latency); $res.jit = [int][Math]::Round([double]$o.ping.jitter)
+                if ($o.download.latency -and $o.download.latency.iqm) { $res.loaded = [int][Math]::Round([double]$o.download.latency.iqm) }
+                if ($o.server) { Emit 'SPD' @('server', ("" + $o.server.name) -replace '[^\p{L}\p{N} .,()-]', '') }
+            }
+        }
+        if ($sw.Elapsed.TotalSeconds -gt 180) { try { $pr.Kill() } catch {}; break }
+    }
+    try { $pr.WaitForExit(5000) | Out-Null } catch {}
+    $why = ''; try { $why = ("" + $errTask.Result).Trim() } catch {}
+    if (-not $why) { $why = $other }
+    $why = ($why -replace '[\x00-\x1f]+', ' ').Trim(); if ($why.Length -gt 180) { $why = $why.Substring(0, 180) }
+    $res.why = $why
+    return $res
+}
 function Speed-Ookla([string]$mode) {
     $exe = Find-Ookla
     if (-not $exe) {
@@ -1098,46 +1158,36 @@ function Speed-Ookla([string]$mode) {
         $r = Install-Ookla
         $exe = Find-Ookla
         if (-not $exe) {
-            $msg = if ($r -eq 'nowinget') { 'ติดตั้งให้อัตโนมัติไม่สำเร็จ (โหลดจากเว็บ Ookla ไม่ได้ และเครื่องไม่มี winget) ตรวจว่าเน็ตใช้ได้ หรือติดตั้งเองจากปุ่มด้านล่าง' } else { 'ติดตั้ง Ookla CLI ให้อัตโนมัติไม่สำเร็จ (ตรวจว่าเน็ตใช้ได้ หรือติดตั้งเองจากปุ่มด้านล่าง) ดูรายละเอียดในบันทึกการทำงาน' }
+            $msg = if ($r -eq 'nowinget') { 'ติดตั้งให้อัตโนมัติไม่สำเร็จ (โหลดจากเว็บ Ookla ไม่ได้ และเครื่องนี้ไม่มี winget) ลองเปิด Speedtest.net แทน' } else { 'ติดตั้งให้อัตโนมัติไม่สำเร็จ ลองเปิด Speedtest.net แทน' }
             Emit 'SPD' @('unavail', 'ookla', $msg); return
         }
     }
     Emit 'SPD' @('phase', 'ping', 0, 3)
-    $psi = New-Object Diagnostics.ProcessStartInfo
-    $psi.FileName = $exe; $psi.Arguments = '--accept-license --accept-gdpr -f jsonl -p no'
-    $psi.UseShellExecute = $false; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.CreateNoWindow = $true
-    $pr = [Diagnostics.Process]::Start($psi)
-    $errTask = $pr.StandardError.ReadToEndAsync(); $other = ''
-    $ping = 0; $jit = 0; $down = 0.0; $up = 0.0; $loaded = -1; $got = $false; $sw = [Diagnostics.Stopwatch]::StartNew()
-    while (-not $pr.StandardOutput.EndOfStream) {
-        $ln = $pr.StandardOutput.ReadLine()
-        if ($ln -and $ln[0] -ne '{') { $other = $ln }
-        if (-not $ln -or $ln[0] -ne '{') { continue }
-        try { $o = $ln | ConvertFrom-Json } catch { continue }
-        switch ("" + $o.type) {
-            'ping' { $ping = [int][Math]::Round([double]$o.ping.latency); $jit = [int][Math]::Round([double]$o.ping.jitter); Emit 'SPD' @('ping', $ping, $jit, 'ookla') }
-            'download' { Emit 'SPD' @('tick', 'down', [Math]::Round([double]$o.download.bandwidth * 8 / 1e6, 1), [int](100 * [double]$o.download.progress)) }
-            'upload' { Emit 'SPD' @('tick', 'up', [Math]::Round([double]$o.upload.bandwidth * 8 / 1e6, 1), [int](100 * [double]$o.upload.progress)) }
-            'result' {
-                $got = $true
-                $down = [Math]::Round([double]$o.download.bandwidth * 8 / 1e6, 1); $up = [Math]::Round([double]$o.upload.bandwidth * 8 / 1e6, 1)
-                $ping = [int][Math]::Round([double]$o.ping.latency); $jit = [int][Math]::Round([double]$o.ping.jitter)
-                if ($o.download.latency -and $o.download.latency.iqm) { $loaded = [int][Math]::Round([double]$o.download.latency.iqm) }
-                if ($o.server) { Emit 'SPD' @('server', ("" + $o.server.name) -replace '[^\p{L}\p{N} .,()-]', '') }
+    $r = Ookla-Run $exe ''
+    $tls = '(?i)SSL|certificate|CACERT|Configuration'
+    if (-not $r.got -and $r.why -match $tls) {
+        $ca = Win-CaBundle
+        if ($ca) { Log '… เชื่อมต่อ HTTPS ไม่ผ่าน ลองใหม่โดยใช้ใบรับรองจาก Windows'; $r = Ookla-Run $exe ('--ca-certificate="' + $ca + '"') }
+    }
+    if (-not $r.got -and $r.why -match $tls) {
+        $alt = Join-Path $global:DataRoot 'tools\ookla\speedtest.exe'
+        if (($exe -ne $alt)) {
+            Log '… ลองใช้ Speedtest CLI รุ่นเก่ากว่า (1.2.0) แทน'
+            Emit 'SPD' @('phase', 'install', 0, 0)
+            if (-not (Test-Path -LiteralPath $alt)) { [void](Install-Ookla) }
+            if (Test-Path -LiteralPath $alt) {
+                Emit 'SPD' @('phase', 'ping', 0, 3)
+                $r = Ookla-Run $alt ''
+                if (-not $r.got -and $r.why -match $tls) { $ca = Win-CaBundle; if ($ca) { $r = Ookla-Run $alt ('--ca-certificate="' + $ca + '"') } }
             }
         }
-        if ($sw.Elapsed.TotalSeconds -gt 180) { try { $pr.Kill() } catch {}; break }
     }
-    try { $pr.WaitForExit(5000) | Out-Null } catch {}
-    if (-not $got) {
-        $why = ''; try { $why = ("" + $errTask.Result).Trim() } catch {}
-        if (-not $why) { $why = $other }
-        $why = ($why -replace '[\x00-\x1f]+', ' ').Trim(); if ($why.Length -gt 180) { $why = $why.Substring(0, 180) }
+    if (-not $r.got) {
         $msg = 'Ookla CLI ทำงานไม่สำเร็จ (ตรวจว่าเน็ตใช้ได้ หรือลองรัน speedtest ใน PowerShell เอง)'
-        if ($why) { $msg += ' — ' + $why }
+        if ($r.why) { $msg += ' — ' + $r.why }
         Emit 'SPD' @('error', $msg); return
     }
-    Speed-Finish $down $up $ping $jit $loaded
+    Speed-Finish $r.down $r.up $r.ping $r.jit $r.loaded
 }
 function Speed-Test([string]$mode, [string]$provider) {
     if ($provider -eq 'ookla') { Speed-Ookla $mode; return }
