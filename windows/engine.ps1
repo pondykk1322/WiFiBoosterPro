@@ -861,13 +861,13 @@ function Run-Traffic {
                 else { $agg[$k].app = $procCache[$k].app }
             }
             $lastRate = @{}; $lastApps = @{}
-            foreach ($k in $agg.Keys) { $lastRate[$k] = @([double]$agg[$k].din / $dt, [double]$agg[$k].dout / $dt); $lastApps[$k] = [bool](Nt-IsProtected $agg[$k].path $agg[$k].name) -or (-not $agg[$k].path) }
+            foreach ($k in $agg.Keys) { $lastRate[$k] = @(([double]$agg[$k].din / $dt), ([double]$agg[$k].dout / $dt)); $lastApps[$k] = [bool](Nt-IsProtected $agg[$k].path $agg[$k].name) -or (-not $agg[$k].path) }
             Emit 'NTT' @([int][DateTimeOffset]::UtcNow.ToUnixTimeSeconds(), [long]($totDl / $dt), [long]($totUl / $dt))
             foreach ($key in $agg.Keys) {
                 $a = $agg[$key]
                 if (-not $cum.ContainsKey($key)) { $cum[$key] = @(0L, 0L) }
                 $cum[$key][0] += $a.din; $cum[$key][1] += $a.dout
-                if ($a.path -and -not $icons.ContainsKey($key)) { $icons[$key] = $true; $b = Nt-Icon $a.path; if ($b) { Emit 'NTI' @($a.path, $b) } }
+                if ($a.path -and -not $icons.ContainsKey($key)) { $icons[$key] = $true; $b = ''; try { $b = Nt-Icon $a.path } catch {}; if ($b) { Emit 'NTI' @($a.path, $b) } }
                 Emit 'NTP' @($a.path, $a.name, (($a.pids | Sort-Object) -join ','), [long]($a.din / $dt), [long]($a.dout / $dt), $a.n, $cum[$key][0], $cum[$key][1], $(if ($a.app) { 1 } else { 0 }), $(if (Nt-IsProtected $a.path $a.name) { 1 } else { 0 }))
                 # โควตา
                 if ($a.path) {

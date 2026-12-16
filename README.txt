@@ -94,6 +94,9 @@ WiFi Booster Pro 3.2
 - ตรวจอัปเดตจาก github.com/pondykk1322/WiFiBoosterPro ในตัว ไม่ต้องพิมพ์ชื่อ repo
 - มี GitHub Actions (.github/workflows/build.yml) คอมไพล์และตรวจไวยากรณ์ทุกครั้งที่ push
 
+ใหม่ใน 4.6.2 (คอม)
+- แก้ตัวอ่านทราฟฟิกสะดุด (op_Division): ลำดับการคำนวณใน PowerShell ผิด
+
 ใหม่ใน 4.6.1 (คอม)
 - แก้ตัวอ่านทราฟฟิกคอมไพล์ไม่ผ่าน (ขาด using System.Threading) ทำให้เมนูคุมเน็ตรายโปรแกรมไม่ทำงานใน 4.6.0
 
