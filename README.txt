@@ -94,6 +94,13 @@ WiFi Booster Pro 3.2
 - ตรวจอัปเดตจาก github.com/pondykk1322/WiFiBoosterPro ในตัว ไม่ต้องพิมพ์ชื่อ repo
 - มี GitHub Actions (.github/workflows/build.yml) คอมไพล์และตรวจไวยากรณ์ทุกครั้งที่ push
 
+ใหม่ใน 4.7.3 (คอม)
+- วัดความเร็ว Ookla: ไม่ส่ง --ca-certificate ให้รุ่น 1.2.0 (ไม่รองรับ) และแสดงสาเหตุของทุกขั้นที่ลองในข้อความ error
+
+ใหม่ใน 4.7.2 (คอม)
+- แก้ไอคอนโปรแกรมแสดงเป็นรูปแตก: นโยบายความปลอดภัยของหน้าจอ (CSP) บล็อกรูปแบบ data: ตอนนี้อนุญาตเฉพาะ img-src data:
+- ชื่อที่แสดงเป็นชื่อเต็มของโปรแกรมแบบ Task Manager (เช่น "Discord", "Windows PowerShell") แทนชื่อไฟล์ .exe
+
 ใหม่ใน 4.7.1 (คอม)
 - วัดความเร็ว Ookla: ถ้าเจอ "SSL connect error / Cannot retrieve configuration" จะลองใหม่อัตโนมัติ 2 ขั้น (1) ใช้ใบรับรองจากที่เก็บของ Windows (2) ถ้ายังไม่ได้ ลองใช้ Speedtest CLI รุ่น 1.2.0 ที่โหลดจากเว็บ Ookla แทน
 

@@ -778,6 +778,14 @@ function Nt-Icon([string]$path) {
         return [Convert]::ToBase64String($ms.ToArray())
     } catch { return '' }
 }
+function Nt-Desc([string]$path) {
+    try {
+        $v = [Diagnostics.FileVersionInfo]::GetVersionInfo($path)
+        $d = ("" + $v.FileDescription).Trim(); if (-not $d) { $d = ("" + $v.ProductName).Trim() }
+        $d = ($d -replace '[\x00-\x1f\t]+', ' ').Trim(); if ($d.Length -gt 60) { $d = $d.Substring(0, 60) }
+        return $d
+    } catch { return '' }
+}
 function Run-Traffic {
     try { Add-Type -TypeDefinition $global:NtCs -ErrorAction Stop } catch { if (-not ([System.Management.Automation.PSTypeName]'WbNet').Type) { Emit 'NTERR' @('เริ่มตัวอ่านทราฟฟิกไม่ได้: ' + $_.Exception.Message); return } }
     $div = $false
@@ -869,7 +877,7 @@ function Run-Traffic {
                 $a = $agg[$key]
                 if (-not $cum.ContainsKey($key)) { $cum[$key] = @(0L, 0L) }
                 $cum[$key][0] += $a.din; $cum[$key][1] += $a.dout
-                if ($a.path -and -not $icons.ContainsKey($key)) { $icons[$key] = $true; $b = ''; try { $b = Nt-Icon $a.path } catch {}; if ($b) { Emit 'NTI' @($a.path, $b) } }
+                if ($a.path -and -not $icons.ContainsKey($key)) { $icons[$key] = $true; $b = ''; $dsc = ''; try { $b = Nt-Icon $a.path } catch {}; try { $dsc = Nt-Desc $a.path } catch {}; if ($b -or $dsc) { Emit 'NTI' @($a.path, $b, $dsc) } }
                 Emit 'NTP' @($a.path, $a.name, (($a.pids | Sort-Object) -join ','), [long]($a.din / $dt), [long]($a.dout / $dt), $a.n, $cum[$key][0], $cum[$key][1], $(if ($a.app) { 1 } else { 0 }), $(if (Nt-IsProtected $a.path $a.name) { 1 } else { 0 }))
                 # โควตา
                 if ($a.path) {
@@ -1163,11 +1171,14 @@ function Speed-Ookla([string]$mode) {
         }
     }
     Emit 'SPD' @('phase', 'ping', 0, 3)
+    $notes = @()
     $r = Ookla-Run $exe ''
+    $ver0 = ''; try { $ver0 = ((& $exe --version 2>&1 | Out-String) -split "`n" | Select-Object -First 1).Trim() } catch {}
+    if (-not $r.got) { $notes += ($ver0 + ': ' + $r.why) }
     $tls = '(?i)SSL|certificate|CACERT|Configuration'
     if (-not $r.got -and $r.why -match $tls) {
         $ca = Win-CaBundle
-        if ($ca) { Log '… เชื่อมต่อ HTTPS ไม่ผ่าน ลองใหม่โดยใช้ใบรับรองจาก Windows'; $r = Ookla-Run $exe ('--ca-certificate="' + $ca + '"') }
+        if ($ca) { Log '… เชื่อมต่อ HTTPS ไม่ผ่าน ลองใหม่โดยใช้ใบรับรองจาก Windows'; $r = Ookla-Run $exe ('--ca-certificate="' + $ca + '"'); if (-not $r.got) { $notes += ('ใบรับรอง Windows: ' + $r.why) } }
     }
     if (-not $r.got -and $r.why -match $tls) {
         $alt = Join-Path $global:DataRoot 'tools\ookla\speedtest.exe'
@@ -1178,13 +1189,13 @@ function Speed-Ookla([string]$mode) {
             if (Test-Path -LiteralPath $alt) {
                 Emit 'SPD' @('phase', 'ping', 0, 3)
                 $r = Ookla-Run $alt ''
-                if (-not $r.got -and $r.why -match $tls) { $ca = Win-CaBundle; if ($ca) { $r = Ookla-Run $alt ('--ca-certificate="' + $ca + '"') } }
+                if (-not $r.got) { $notes += ('รุ่น 1.2.0: ' + $r.why) }
             }
         }
     }
     if (-not $r.got) {
         $msg = 'Ookla CLI ทำงานไม่สำเร็จ (ตรวจว่าเน็ตใช้ได้ หรือลองรัน speedtest ใน PowerShell เอง)'
-        if ($r.why) { $msg += ' — ' + $r.why }
+        if ($notes.Count -gt 0) { $msg += ' — ' + (($notes | Select-Object -Unique) -join ' | ') } elseif ($r.why) { $msg += ' — ' + $r.why }
         Emit 'SPD' @('error', $msg); return
     }
     Speed-Finish $r.down $r.up $r.ping $r.jit $r.loaded
