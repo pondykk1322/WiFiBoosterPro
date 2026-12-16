@@ -94,6 +94,9 @@ WiFi Booster Pro 3.2
 - ตรวจอัปเดตจาก github.com/pondykk1322/WiFiBoosterPro ในตัว ไม่ต้องพิมพ์ชื่อ repo
 - มี GitHub Actions (.github/workflows/build.yml) คอมไพล์และตรวจไวยากรณ์ทุกครั้งที่ push
 
+ใหม่ใน 4.7.4 (คอม)
+- ถอด Ookla Speedtest CLI ออกทั้งหมด (ทั้งรุ่น 1.3.0 ที่ฝัง และ 1.2.0 ที่โหลด) เพราะเชื่อมต่อ HTTPS ของ Ookla ไม่ผ่านบนเครื่องทดสอบ (SSL connect error) และรุ่น Windows ไม่รองรับ --ca-certificate เหลือ fast-cli และตัววัดแบบเว็บ/Cloudflare
+
 ใหม่ใน 4.7.3 (คอม)
 - วัดความเร็ว Ookla: ไม่ส่ง --ca-certificate ให้รุ่น 1.2.0 (ไม่รองรับ) และแสดงสาเหตุของทุกขั้นที่ลองในข้อความ error
 

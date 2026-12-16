@@ -918,53 +918,6 @@ function Run-Traffic {
     }
 }
 
-function Find-Ookla {
-    $cands = @()
-    try { $c = Get-Command 'speedtest.exe' -ErrorAction SilentlyContinue | Select-Object -First 1; if ($c) { $cands += $c.Source } } catch {}
-    if ($env:WB_HOME) { $cands += (Join-Path $env:WB_HOME 'speedtest.exe') }
-    $cands += (Join-Path $global:DataRoot 'tools\ookla\speedtest.exe')
-    $cands += (Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Links\speedtest.exe'), (Join-Path $env:ProgramFiles 'WinGet\Links\speedtest.exe'), (Join-Path $env:ProgramFiles 'Speedtest\speedtest.exe')
-    foreach ($root in @((Join-Path $env:LOCALAPPDATA 'Microsoft\WinGet\Packages'), (Join-Path $env:ProgramFiles 'WinGet\Packages'))) {
-        try { foreach ($d in (Get-ChildItem -LiteralPath $root -Directory -Filter 'Ookla.Speedtest.CLI*' -ErrorAction SilentlyContinue)) { $cands += (Join-Path $d.FullName 'speedtest.exe') } } catch {}
-    }
-    foreach ($c in $cands) {
-        if ($c -and (Test-Path -LiteralPath $c)) {
-            try { $v = (& $c --version 2>&1 | Out-String); if ($v -match 'Speedtest by Ookla') { return $c } } catch {}
-        }
-    }
-    return ''
-}
-# ติดตั้ง Ookla CLI ให้เอง: วิธีที่ 1 โหลดไฟล์ zip ทางการของ Ookla (ไม่ต้องมี winget) วิธีที่ 2 ใช้ winget
-# ที่อยู่ดาวน์โหลดและชื่อแพ็กเกจกำหนดตายตัวในโค้ด ไม่รับค่าจากภายนอก
-function Install-Ookla {
-    $dir = Join-Path $global:DataRoot 'tools\ookla'
-    try {
-        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-        Log '… กำลังดาวน์โหลด Ookla Speedtest CLI จากเว็บของ Ookla'
-        $tmp = Join-Path ([IO.Path]::GetTempPath()) 'WiFiBoosterPro-ookla.zip'
-        Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
-        Invoke-WebRequest -Uri 'https://install.speedtest.net/app/cli/ookla-speedtest-1.2.0-win64.zip' -OutFile $tmp -UseBasicParsing -Headers @{ 'User-Agent' = 'WiFiBoosterPro' } -TimeoutSec 120 -ErrorAction Stop
-        Log '… กำลังแตกไฟล์และตรวจไฟล์'
-        Add-Type -AssemblyName System.IO.Compression.FileSystem
-        New-Item -ItemType Directory -Path $dir -Force | Out-Null
-        $zip = [IO.Compression.ZipFile]::OpenRead($tmp)
-        try {
-            $e = $zip.Entries | Where-Object { $_.FullName -eq 'speedtest.exe' } | Select-Object -First 1
-            if (-not $e) { throw 'ไม่พบ speedtest.exe ในไฟล์ที่โหลด' }
-            [IO.Compression.ZipFileExtensions]::ExtractToFile($e, (Join-Path $dir 'speedtest.exe'), $true)
-        } finally { $zip.Dispose() }
-        Remove-Item -LiteralPath $tmp -Force -ErrorAction SilentlyContinue
-        # ไฟล์ของ Ookla ไม่มีลายเซ็นดิจิทัล จึงตรวจแทนว่ามาจาก https ของ Ookla เอง ขนาดสมเหตุสมผล และรัน --version แล้วตอบว่า Speedtest by Ookla
-        $fe = Join-Path $dir 'speedtest.exe'
-        if ((Get-Item -LiteralPath $fe).Length -gt 30MB) { Remove-Item -LiteralPath $fe -Force -ErrorAction SilentlyContinue; throw 'ไฟล์ที่โหลดมีขนาดผิดปกติ จึงไม่ใช้งาน' }
-        $vv = (& $fe --version 2>&1 | Out-String)
-        if ($vv -notmatch 'Speedtest by Ookla') { Remove-Item -LiteralPath $fe -Force -ErrorAction SilentlyContinue; throw 'ไฟล์ที่โหลดไม่ใช่ Speedtest CLI ของ Ookla จึงไม่ใช้งาน' }
-        Log '✔ ติดตั้ง Ookla Speedtest CLI เรียบร้อย'
-        return 'ok'
-    } catch { Log ('⚠ วิธีโหลดตรง ไม่สำเร็จ: ' + $_.Exception.Message) }
-    $w = Winget-Install 'Ookla.Speedtest.CLI'
-    return $w
-}
 # ติดตั้งแพ็กเกจจาก winget (รหัสแพ็กเกจกำหนดตายตัวในโค้ด) โปรแกรมทำงานเป็นผู้ดูแลระบบ จึงลอง --scope machine ก่อน
 function Winget-Install([string]$id) {
     $wg = $null
@@ -1029,18 +982,17 @@ function Install-FastCli {
     return 'ok'
 }
 function Tool-Find([string]$id) {
-    switch ($id) { 'ookla' { return (Find-Ookla) } 'fastcli' { return (Find-Fast) } default { return '' } }
+    switch ($id) { 'fastcli' { return (Find-Fast) } default { return '' } }
 }
 function Tool-Check([string]$id) {
-    if ($id -notmatch '^(ookla|fastcli)$') { return }
+    if ($id -notmatch '^fastcli$') { return }
     Emit 'SPD' @('have', $id, $(if (Tool-Find $id) { '1' } else { '0' }))
 }
 function Tool-Install([string]$id) {
-    if ($id -notmatch '^(ookla|fastcli)$') { return }
+    if ($id -notmatch '^fastcli$') { return }
     if (Tool-Find $id) { Emit 'SPD' @('have', $id, '1'); return }
     $r = 'fail'
     switch ($id) {
-        'ookla' { $r = Install-Ookla }
         'fastcli' { $r = Install-FastCli }
     }
     if (Tool-Find $id) { Log '✔ ติดตั้งเครื่องมือเรียบร้อย พร้อมใช้งานแล้ว'; Emit 'SPD' @('have', $id, '1') }
@@ -1099,109 +1051,7 @@ function Speed-FastCli {
         Speed-Finish $down $up $ping 0 $loaded
     } catch { Emit 'SPD' @('error', 'fast-cli ทำงานไม่สำเร็จ: ' + $_.Exception.Message) }
 }
-function Win-CaBundle {
-    # สร้างไฟล์ใบรับรองจากที่เก็บใบรับรองของ Windows (รวมของที่แอนตี้ไวรัส/องค์กรติดตั้งไว้) ให้ Speedtest CLI ใช้ตรวจ HTTPS
-    try {
-        $f = Join-Path $global:DataRoot 'tools\ca-bundle.pem'
-        New-Item -ItemType Directory -Force -Path (Split-Path $f) | Out-Null
-        $sb = New-Object Text.StringBuilder; $seen = @{}
-        foreach ($loc in 'LocalMachine', 'CurrentUser') {
-            foreach ($nm in 'Root', 'CA') {
-                $st = New-Object Security.Cryptography.X509Certificates.X509Store($nm, $loc)
-                try {
-                    $st.Open('ReadOnly')
-                    foreach ($c in $st.Certificates) {
-                        if ($seen.ContainsKey($c.Thumbprint)) { continue }
-                        $seen[$c.Thumbprint] = 1
-                        [void]$sb.AppendLine('-----BEGIN CERTIFICATE-----')
-                        [void]$sb.AppendLine([Convert]::ToBase64String($c.RawData, 'InsertLineBreaks'))
-                        [void]$sb.AppendLine('-----END CERTIFICATE-----')
-                    }
-                } catch {} finally { $st.Close() }
-            }
-        }
-        if ($seen.Count -lt 5) { return '' }
-        [IO.File]::WriteAllText($f, $sb.ToString(), (New-Object Text.ASCIIEncoding))
-        return $f
-    } catch { return '' }
-}
-function Ookla-Run([string]$exe, [string]$extra) {
-    $res = @{ got = $false; down = 0.0; up = 0.0; ping = 0; jit = 0; loaded = -1; why = '' }
-    $psi = New-Object Diagnostics.ProcessStartInfo
-    $psi.FileName = $exe; $psi.Arguments = ('--accept-license --accept-gdpr -f jsonl -p no ' + $extra).Trim()
-    $psi.UseShellExecute = $false; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.CreateNoWindow = $true
-    $pr = [Diagnostics.Process]::Start($psi)
-    $errTask = $pr.StandardError.ReadToEndAsync(); $other = ''
-    $sw = [Diagnostics.Stopwatch]::StartNew()
-    while (-not $pr.StandardOutput.EndOfStream) {
-        $ln = $pr.StandardOutput.ReadLine()
-        if ($ln -and $ln[0] -ne '{') { $other = $ln }
-        if (-not $ln -or $ln[0] -ne '{') { continue }
-        try { $o = $ln | ConvertFrom-Json } catch { continue }
-        switch ("" + $o.type) {
-            'ping' { $res.ping = [int][Math]::Round([double]$o.ping.latency); $res.jit = [int][Math]::Round([double]$o.ping.jitter); Emit 'SPD' @('ping', $res.ping, $res.jit, 'ookla') }
-            'download' { Emit 'SPD' @('tick', 'down', [Math]::Round([double]$o.download.bandwidth * 8 / 1e6, 1), [int](100 * [double]$o.download.progress)) }
-            'upload' { Emit 'SPD' @('tick', 'up', [Math]::Round([double]$o.upload.bandwidth * 8 / 1e6, 1), [int](100 * [double]$o.upload.progress)) }
-            'result' {
-                $res.got = $true
-                $res.down = [Math]::Round([double]$o.download.bandwidth * 8 / 1e6, 1); $res.up = [Math]::Round([double]$o.upload.bandwidth * 8 / 1e6, 1)
-                $res.ping = [int][Math]::Round([double]$o.ping.latency); $res.jit = [int][Math]::Round([double]$o.ping.jitter)
-                if ($o.download.latency -and $o.download.latency.iqm) { $res.loaded = [int][Math]::Round([double]$o.download.latency.iqm) }
-                if ($o.server) { Emit 'SPD' @('server', ("" + $o.server.name) -replace '[^\p{L}\p{N} .,()-]', '') }
-            }
-        }
-        if ($sw.Elapsed.TotalSeconds -gt 180) { try { $pr.Kill() } catch {}; break }
-    }
-    try { $pr.WaitForExit(5000) | Out-Null } catch {}
-    $why = ''; try { $why = ("" + $errTask.Result).Trim() } catch {}
-    if (-not $why) { $why = $other }
-    $why = ($why -replace '[\x00-\x1f]+', ' ').Trim(); if ($why.Length -gt 180) { $why = $why.Substring(0, 180) }
-    $res.why = $why
-    return $res
-}
-function Speed-Ookla([string]$mode) {
-    $exe = Find-Ookla
-    if (-not $exe) {
-        Emit 'SPD' @('phase', 'install', 0, 0)
-        $r = Install-Ookla
-        $exe = Find-Ookla
-        if (-not $exe) {
-            $msg = if ($r -eq 'nowinget') { 'ติดตั้งให้อัตโนมัติไม่สำเร็จ (โหลดจากเว็บ Ookla ไม่ได้ และเครื่องนี้ไม่มี winget) ลองเปิด Speedtest.net แทน' } else { 'ติดตั้งให้อัตโนมัติไม่สำเร็จ ลองเปิด Speedtest.net แทน' }
-            Emit 'SPD' @('unavail', 'ookla', $msg); return
-        }
-    }
-    Emit 'SPD' @('phase', 'ping', 0, 3)
-    $notes = @()
-    $r = Ookla-Run $exe ''
-    $ver0 = ''; try { $ver0 = ((& $exe --version 2>&1 | Out-String) -split "`n" | Select-Object -First 1).Trim() } catch {}
-    if (-not $r.got) { $notes += ($ver0 + ': ' + $r.why) }
-    $tls = '(?i)SSL|certificate|CACERT|Configuration'
-    if (-not $r.got -and $r.why -match $tls) {
-        $ca = Win-CaBundle
-        if ($ca) { Log '… เชื่อมต่อ HTTPS ไม่ผ่าน ลองใหม่โดยใช้ใบรับรองจาก Windows'; $r = Ookla-Run $exe ('--ca-certificate="' + $ca + '"'); if (-not $r.got) { $notes += ('ใบรับรอง Windows: ' + $r.why) } }
-    }
-    if (-not $r.got -and $r.why -match $tls) {
-        $alt = Join-Path $global:DataRoot 'tools\ookla\speedtest.exe'
-        if (($exe -ne $alt)) {
-            Log '… ลองใช้ Speedtest CLI รุ่นเก่ากว่า (1.2.0) แทน'
-            Emit 'SPD' @('phase', 'install', 0, 0)
-            if (-not (Test-Path -LiteralPath $alt)) { [void](Install-Ookla) }
-            if (Test-Path -LiteralPath $alt) {
-                Emit 'SPD' @('phase', 'ping', 0, 3)
-                $r = Ookla-Run $alt ''
-                if (-not $r.got) { $notes += ('รุ่น 1.2.0: ' + $r.why) }
-            }
-        }
-    }
-    if (-not $r.got) {
-        $msg = 'Ookla CLI ทำงานไม่สำเร็จ (ตรวจว่าเน็ตใช้ได้ หรือลองรัน speedtest ใน PowerShell เอง)'
-        if ($notes.Count -gt 0) { $msg += ' — ' + (($notes | Select-Object -Unique) -join ' | ') } elseif ($r.why) { $msg += ' — ' + $r.why }
-        Emit 'SPD' @('error', $msg); return
-    }
-    Speed-Finish $r.down $r.up $r.ping $r.jit $r.loaded
-}
 function Speed-Test([string]$mode, [string]$provider) {
-    if ($provider -eq 'ookla') { Speed-Ookla $mode; return }
     if ($provider -eq 'fastcli') { Speed-FastCli; return }
     $base = 'https://speed.cloudflare.com'
     $secs = if ($mode -eq 'saver') { 4 } else { 8 }

@@ -686,7 +686,7 @@ function verdicts(s){
 const SPD_GROUPS=[
   ['สายมาตรฐาน','เช็กเร็ว เชื่อถือได้ทั่วไป',['speedtest','fast','google']],
   ['สายเจาะลึก','ดูเสถียรภาพ เล่นเกม สตรีมมิ่ง',['cf','waveform','testmy']],
-  ['สายเทอร์มินัล / CLI','สำหรับมอนิเตอร์หรือใช้ในสคริปต์',['ookla','fastcli']]
+  ['สายเทอร์มินัล / CLI','สำหรับมอนิเตอร์หรือใช้ในสคริปต์',['fastcli']]
 ];
 const SPD_PROV={
   speedtest:{n:'Speedtest.net',t:'web',why:'Speedtest.net วัดในเบราว์เซอร์ของตัวเอง แอปนี้ฝังหน้าเว็บของเขาไม่ได้ (เว็บไม่อนุญาตให้ฝังในหน้าอื่น) และดึงผลมาใส่เกจไม่ได้ เพราะเบราว์เซอร์ไม่ให้เว็บหนึ่งอ่านผลของอีกเว็บ จึงเปิดในเบราว์เซอร์ให้แทน'},
@@ -695,7 +695,6 @@ const SPD_PROV={
   cf:{n:'Cloudflare',t:'app',why:'วัดในแอปโดยตรง ใช้ speed.cloudflare.com ถ้าเซิร์ฟเวอร์หลักปฏิเสธ (403) แอปจะสลับไปใช้เซิร์ฟเวอร์สำรองให้อัตโนมัติ มีปิงตอนเน็ตว่าง jitter และปิงตอนโหลดหนักครบ'},
   waveform:{n:'Waveform Bufferbloat',t:'web',why:'Waveform วัดความหน่วงตอนโหลดหนัก (bufferbloat) ในเบราว์เซอร์ของเขา ฝังหรืออ่านผลมาใส่เกจไม่ได้ จึงเปิดในเบราว์เซอร์ให้แทน (ในแอปมีเกรดความหน่วงขณะโหลดจากสาย Cloudflare ให้เทียบอยู่แล้ว)'},
   testmy:{n:'TestMy.net',t:'web',why:'TestMy.net วัดและบันทึกผลบนเว็บของเขา ฝังหรืออ่านผลมาใส่เกจไม่ได้ จึงเปิดในเบราว์เซอร์ให้แทน'},
-  ookla:{n:'Ookla Speedtest CLI',t:'app',tool:1,cli:'winget install Ookla.Speedtest.CLI',why:'ใช้ตัว speedtest.exe ของ Ookla ในเครื่องคุณ แอปจะเรียกให้เองแล้วใส่ผลในเกจ ถ้ายังไม่มีในเครื่อง กดปุ่ม "ติดตั้งเลย" แอปจะดาวน์โหลดจากเว็บ Ookla ติดตั้งให้ แล้ววัดต่อทันที การรันจะยอมรับข้อตกลงของ Ookla ในนามคุณ'},
   fastcli:{n:'fast-cli',t:'app',tool:1,cli:'npm install --global fast-cli',link:'fastcli',why:'fast-cli ใช้ระบบของ Fast.com (Netflix) วัดผ่าน Node.js แอปรันให้แล้วใส่ผลในเกจ มีปิงตอนโหลดหนักด้วย ถ้ายังไม่มีในเครื่อง กดปุ่ม "ติดตั้งเลย" แอปจะติดตั้ง Node.js และ fast-cli ให้ (โหลดข้อมูลรวมราว 200 MB ใช้เวลาหลายนาที) แล้ววัดต่อทันที'}
 };
 function copyText(t){ try{ navigator.clipboard.writeText(t).then(()=>toast('คัดลอกแล้ว'),()=>toast('คัดลอกไม่ได้ ลองเลือกข้อความแล้วกด Ctrl+C','warn')); }catch(e){ toast('คัดลอกไม่ได้ ลองเลือกข้อความแล้วกด Ctrl+C','warn'); } }
@@ -708,7 +707,7 @@ function providerPicker(){
   return h('div.panel',{style:'margin-bottom:16px'},h('h2',{style:'margin-top:0'},'เลือกสายวัด'),out);
 }
 const toolOf=id=>(SPD_PROV[id]||{}).tool;
-const provArg=()=>{ const s=state.spd; return s.prov==='ookla'||s.prov==='fastcli'?s.prov:'cf'; };
+const provArg=()=>{ const s=state.spd; return s.prov==='fastcli'?s.prov:'cf'; };
 const startSpeed=()=>{ const s=state.spd; s.st='run'; s.phase='ping'; s.now=0; s.pc=0; s.down=s.up=s.ping=s.jit=s.loaded=null; s.grade=''; s.err=''; s.unavail=''; s.unavailMsg=''; s.server=''; render(); run('speed_test',s.mode,provArg()); };
 const installTool=id=>{ const s=state.spd; const go=()=>{ s.autoRun=true; s.unavail=''; s.unavailMsg=''; run('tool_install',id); }; if(id==='fastcli'){ confirmBox('ติดตั้ง Node.js และ fast-cli','จะโหลดและติดตั้ง Node.js กับ fast-cli ให้ รวมราว 200 MB ใช้เวลาหลายนาที ต้องมีอินเทอร์เน็ต ดำเนินการต่อไหม','ติดตั้งเลย').then(ok=>{ if(ok) go(); }); } else go(); };
 function providerInfo(){
@@ -724,7 +723,6 @@ function providerInfo(){
   if(showCli) kids.push(h('div.row',{style:'margin-top:10px'},h('span.grow',null,h('code',{style:'user-select:all'},P.cli)),btn('คัดลอกคำสั่ง',()=>copyText(P.cli),'small')));
   if(P.t==='web') kids.push(h('div.bar',{style:'margin-top:10px'},btn('เปิด '+P.n+' ในเบราว์เซอร์',()=>send({cmd:'openext',id:s.prov}),'primary','globe')));
   else if(P.link) kids.push(h('div.bar',{style:'margin-top:10px'},btn('เปิดหน้าโปรแกรม',()=>send({cmd:'openext',id:P.link}),'','globe')));
-  else if(s.prov==='ookla'&&needInst) kids.push(h('div.bar',{style:'margin-top:10px'},btn('เปิดหน้าดาวน์โหลด Ookla CLI',()=>send({cmd:'openext',id:'ooklacli'}),'','globe')));
   return h('div.note.info',{style:'margin-bottom:16px'},h('div',{style:'width:100%'},kids));
 }
 function speedView(){
@@ -838,7 +836,7 @@ function settingsView(){
       row('shield','ความถี่ตรวจของ "ต่อเน็ตอัตโนมัติ"','ถี่ขึ้นหายหลุดเร็วขึ้น แต่ใช้ทรัพยากรมากขึ้นเล็กน้อย',ivSel)),
     h('div.note.info',null,'เมื่อมีฟีเจอร์เบื้องหลังเปิดอยู่ (ต่อเน็ตอัตโนมัติ, บันทึกคุณภาพเน็ต, โปรไฟล์ตามโปรแกรม) การกดปิดหน้าต่างจะย่อไปอยู่ที่ถาดระบบแทน คลิกขวาที่ไอคอนเพื่อเปิดหรือออกจากโปรแกรม'),
     h('h2',null,'ข้อมูลโปรแกรม'),h('div.list',null,
-      row('file','เวอร์ชัน','WiFi Booster Pro 4.7.3 (คอม)'+(P.portable==='1'?' · แบบพกพา เก็บข้อมูลในโฟลเดอร์ Data ข้างโปรแกรม':''),h("span.badge",null,"4.7.3")),
+      row('file','เวอร์ชัน','WiFi Booster Pro 4.7.4 (คอม)'+(P.portable==='1'?' · แบบพกพา เก็บข้อมูลในโฟลเดอร์ Data ข้างโปรแกรม':''),h("span.badge",null,"4.7.4")),
       row('file','โฟลเดอร์ไฟล์สำรอง','ค่า registry เดิมที่สำรองไว้ก่อนปรับแต่ง',btn('เปิด',()=>run('backupdir'),'small')))
   ];
 }

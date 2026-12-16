@@ -16,7 +16,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: AssemblyTitle("WiFi Booster Pro")]
 [assembly: AssemblyProduct("WiFi Booster Pro")]
-[assembly: AssemblyVersion("4.7.3.0")]
+[assembly: AssemblyVersion("4.7.4.0")]
 
 namespace WiFiBooster
 {
@@ -204,7 +204,6 @@ namespace WiFiBooster
             { "cloudflare", "https://speed.cloudflare.com/" },
             { "waveform", "https://www.waveform.com/tools/bufferbloat" },
             { "testmy", "https://testmy.net/" },
-            { "ooklacli", "https://www.speedtest.net/apps/cli" },
             { "fastcli", "https://github.com/sindresorhus/fast-cli" }
         };
         void OpenExt(string id)
