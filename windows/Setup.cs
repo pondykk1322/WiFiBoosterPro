@@ -14,7 +14,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("WiFi Booster Pro Setup")]
 [assembly: AssemblyProduct("WiFi Booster Pro")]
-[assembly: AssemblyVersion("4.6.2.0")]
+[assembly: AssemblyVersion("4.7.0.0")]
 
 namespace WiFiBoosterSetup
 {
@@ -725,6 +725,35 @@ namespace WiFiBoosterSetup
             catch (Exception) { MessageBox.Show(L.T("ที่อยู่โฟลเดอร์ไม่ถูกต้อง"), Program.Title); return false; }
         }
 
+        /* ปิดโปรเซสลูก (เช่น PowerShell ตัวอ่านทราฟฟิก) ที่ยังถือไฟล์ในโฟลเดอร์ติดตั้งอยู่ เช่น WinDivert.dll */
+        internal static void KillHolders(string dir)
+        {
+            if (string.IsNullOrEmpty(dir) || !Directory.Exists(dir)) return;
+            int me = Process.GetCurrentProcess().Id;
+            foreach (Process p in Process.GetProcesses())
+            {
+                try
+                {
+                    if (p.Id == me) continue;
+                    bool hit = false;
+                    foreach (ProcessModule m in p.Modules) { if (m.FileName.StartsWith(dir, StringComparison.OrdinalIgnoreCase)) { hit = true; break; } }
+                    if (hit) { p.Kill(); p.WaitForExit(3000); }
+                }
+                catch (Exception) { }
+            }
+        }
+        static void ExtractSafe(ZipArchiveEntry e, string dest)
+        {
+            try { e.ExtractToFile(dest, true); return; }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+            /* ไฟล์ถูกล็อก: Windows ยอมให้เปลี่ยนชื่อไฟล์ที่กำลังถูกใช้ แล้วเขียนไฟล์ใหม่แทนได้ */
+            string old = dest + ".old" + Environment.TickCount;
+            File.Move(dest, old);
+            e.ExtractToFile(dest, true);
+            try { File.Delete(old); } catch (Exception) { }
+        }
+
         void StartInstall()
         {
             if (!ValidateDir()) return;
@@ -734,6 +763,8 @@ namespace WiFiBoosterSetup
                 if (!update && MessageBox.Show(L.T("โปรแกรมกำลังเปิดอยู่ ต้องปิดก่อนติดตั้ง\nให้ปิดให้เลยหรือไม่"), Program.Title, MessageBoxButtons.YesNo) != DialogResult.Yes) { Go(2, true); return; }
                 try { p.Kill(); p.WaitForExit(4000); } catch (Exception) { }
             }
+            KillHolders(path);
+            try { foreach (string f in Directory.GetFiles(path, "*.old*", SearchOption.AllDirectories)) { try { File.Delete(f); } catch (Exception) { } } } catch (Exception) { }
             installing = true; failed = false; targetPct = 0; shownPct = 0;
             bool desk = tDesk.Checked, start = tStart.Checked, vpn = tVpn.Checked, wv = tWv.Checked;
             Thread t = new Thread(delegate ()
@@ -774,7 +805,7 @@ namespace WiFiBoosterSetup
                     if (e.FullName.EndsWith("/")) { Directory.CreateDirectory(dest); continue; }
                     Directory.CreateDirectory(Path.GetDirectoryName(dest));
                     Set(L.T("กำลังคัดลอก ") + e.Name, 4 + 76 * n / total);
-                    e.ExtractToFile(dest, true);
+                    ExtractSafe(e, dest);
                 }
             }
             Set(L.T("กำลังตั้งค่า…"), 82); L.Save();
@@ -918,6 +949,7 @@ namespace WiFiBoosterSetup
             try { if (Directory.Exists(Program.StartDir())) Directory.Delete(Program.StartDir(), true); } catch (Exception) { }
             string dir = null;
             using (RegistryKey k = Registry.CurrentUser.OpenSubKey(Program.UninstKey)) { if (k != null) dir = k.GetValue("InstallLocation") as string; }
+            InstallForm.KillHolders(dir);
             try { Registry.CurrentUser.DeleteSubKeyTree(Program.UninstKey, false); } catch (Exception) { }
             if (data)
             {

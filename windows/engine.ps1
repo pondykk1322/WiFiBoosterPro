@@ -770,9 +770,11 @@ function Nt-Icon([string]$path) {
         Add-Type -AssemblyName System.Drawing
         $ic = [Drawing.Icon]::ExtractAssociatedIcon($path)
         if (-not $ic) { return '' }
-        $bm = New-Object Drawing.Bitmap 24, 24
-        $g = [Drawing.Graphics]::FromImage($bm); $g.InterpolationMode = 'HighQualityBicubic'; $g.DrawImage($ic.ToBitmap(), 0, 0, 24, 24); $g.Dispose()
-        $ms = New-Object IO.MemoryStream; $bm.Save($ms, [Drawing.Imaging.ImageFormat]::Png)
+        $src = $ic.ToBitmap()
+        $bm = New-Object Drawing.Bitmap($src, (New-Object Drawing.Size(24, 24)))
+        $ms = New-Object IO.MemoryStream
+        $bm.Save($ms, [Drawing.Imaging.ImageFormat]::Png)
+        $src.Dispose(); $bm.Dispose(); $ic.Dispose()
         return [Convert]::ToBase64String($ms.ToArray())
     } catch { return '' }
 }
@@ -901,6 +903,7 @@ function Run-Traffic {
                     foreach ($sp in $pidsSel.Keys) { try { foreach ($ue in (Get-NetUDPEndpoint -OwningProcess ([int]$sp) -ErrorAction SilentlyContinue | Select-Object -First 30)) { Emit 'NTC' @($sel, $sp, 'UDP', $ue.LocalAddress, $ue.LocalPort, '', 0, 0, 0, 0, 0, 0) } } catch {} }
                 }
             }
+            if (($tick % 120) -eq 0) { $icons = @{} }
             if ($dirty -and ($tick % 10) -eq 0) { Nt-SaveUsage $usage; $dirty = $false }
         } catch { Emit 'NTERR' @('ตัวอ่านทราฟฟิกสะดุด: ' + $_.Exception.Message) }
         $wait = 1000 - [int]$last.ElapsedMilliseconds; if ($wait -gt 50) { Start-Sleep -Milliseconds $wait }
@@ -1104,9 +1107,11 @@ function Speed-Ookla([string]$mode) {
     $psi.FileName = $exe; $psi.Arguments = '--accept-license --accept-gdpr -f jsonl -p no'
     $psi.UseShellExecute = $false; $psi.RedirectStandardOutput = $true; $psi.RedirectStandardError = $true; $psi.CreateNoWindow = $true
     $pr = [Diagnostics.Process]::Start($psi)
+    $errTask = $pr.StandardError.ReadToEndAsync(); $other = ''
     $ping = 0; $jit = 0; $down = 0.0; $up = 0.0; $loaded = -1; $got = $false; $sw = [Diagnostics.Stopwatch]::StartNew()
     while (-not $pr.StandardOutput.EndOfStream) {
         $ln = $pr.StandardOutput.ReadLine()
+        if ($ln -and $ln[0] -ne '{') { $other = $ln }
         if (-not $ln -or $ln[0] -ne '{') { continue }
         try { $o = $ln | ConvertFrom-Json } catch { continue }
         switch ("" + $o.type) {
@@ -1124,7 +1129,14 @@ function Speed-Ookla([string]$mode) {
         if ($sw.Elapsed.TotalSeconds -gt 180) { try { $pr.Kill() } catch {}; break }
     }
     try { $pr.WaitForExit(5000) | Out-Null } catch {}
-    if (-not $got) { Emit 'SPD' @('error', 'Ookla CLI ทำงานไม่สำเร็จ (ตรวจว่าเน็ตใช้ได้ หรือลองรัน speedtest ใน PowerShell เอง)'); return }
+    if (-not $got) {
+        $why = ''; try { $why = ("" + $errTask.Result).Trim() } catch {}
+        if (-not $why) { $why = $other }
+        $why = ($why -replace '[\x00-\x1f]+', ' ').Trim(); if ($why.Length -gt 180) { $why = $why.Substring(0, 180) }
+        $msg = 'Ookla CLI ทำงานไม่สำเร็จ (ตรวจว่าเน็ตใช้ได้ หรือลองรัน speedtest ใน PowerShell เอง)'
+        if ($why) { $msg += ' — ' + $why }
+        Emit 'SPD' @('error', $msg); return
+    }
     Speed-Finish $down $up $ping $jit $loaded
 }
 function Speed-Test([string]$mode, [string]$provider) {

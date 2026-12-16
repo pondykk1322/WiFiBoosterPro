@@ -16,7 +16,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: AssemblyTitle("WiFi Booster Pro")]
 [assembly: AssemblyProduct("WiFi Booster Pro")]
-[assembly: AssemblyVersion("4.6.2.0")]
+[assembly: AssemblyVersion("4.7.0.0")]
 
 namespace WiFiBooster
 {

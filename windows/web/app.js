@@ -838,14 +838,14 @@ function settingsView(){
       row('shield','ความถี่ตรวจของ "ต่อเน็ตอัตโนมัติ"','ถี่ขึ้นหายหลุดเร็วขึ้น แต่ใช้ทรัพยากรมากขึ้นเล็กน้อย',ivSel)),
     h('div.note.info',null,'เมื่อมีฟีเจอร์เบื้องหลังเปิดอยู่ (ต่อเน็ตอัตโนมัติ, บันทึกคุณภาพเน็ต, โปรไฟล์ตามโปรแกรม) การกดปิดหน้าต่างจะย่อไปอยู่ที่ถาดระบบแทน คลิกขวาที่ไอคอนเพื่อเปิดหรือออกจากโปรแกรม'),
     h('h2',null,'ข้อมูลโปรแกรม'),h('div.list',null,
-      row('file','เวอร์ชัน','WiFi Booster Pro 4.6.2 (คอม)'+(P.portable==='1'?' · แบบพกพา เก็บข้อมูลในโฟลเดอร์ Data ข้างโปรแกรม':''),h("span.badge",null,"4.6.2")),
+      row('file','เวอร์ชัน','WiFi Booster Pro 4.7.0 (คอม)'+(P.portable==='1'?' · แบบพกพา เก็บข้อมูลในโฟลเดอร์ Data ข้างโปรแกรม':''),h("span.badge",null,"4.7.0")),
       row('file','โฟลเดอร์ไฟล์สำรอง','ค่า registry เดิมที่สำรองไว้ก่อนปรับแต่ง',btn('เปิด',()=>run('backupdir'),'small')))
   ];
 }
 
 /* ---------- หน้าต่างๆ ---------- */
 /* ---------- จัดการทราฟฟิก (คล้าย NetLimiter) ---------- */
-const nt={mode:'estats',on:false,apps:new Map(),rules:[],sel:'',conns:new Map(),tab:'graph',tot:{dl:0,ul:0,hist:[]},err:'',ui:null,rows:new Map(),timer:0,saveT:{},tickAt:0,filter:'',sort:'dl',all:false,form:{ip:'',port:'',proto:'tcp',act:'block',kb:'100'}};
+const nt={icons:{},mode:'estats',on:false,apps:new Map(),rules:[],sel:'',conns:new Map(),tab:'graph',tot:{dl:0,ul:0,hist:[]},err:'',ui:null,rows:new Map(),timer:0,saveT:{},tickAt:0,filter:'',sort:'dl',all:false,form:{ip:'',port:'',proto:'tcp',act:'block',kb:'100'}};
 const NT_PROT=/^[a-z]:\\windows\\/i;
 const NT_PRIO=[['low','ต่ำ (Low)'],['normal','ปกติ (Normal)'],['high','สูง (High)']];
 function ntRate(b){ b=+b||0; if(b<1024) return b+' B/s'; if(b<1048576) return (b/1024).toFixed(b<10240?1:0)+' KB/s'; return (b/1048576).toFixed(b<10485760?2:1)+' MB/s'; }
@@ -857,9 +857,9 @@ function ntProtected(a){ return !!a.prot||!a.path||NT_PROT.test(a.path); }
 function ntLine(type,f){
   nt.tickAt=Date.now();
   if(type==='NTT'){ nt.tot.dl=+f[1]; nt.tot.ul=+f[2]; nt.tot.hist.push([+f[1],+f[2]]); if(nt.tot.hist.length>60) nt.tot.hist.shift(); nt.err=''; }
-  else if(type==='NTP'){ const k=ntKey(f[0]||('pid:'+f[2])); let a=nt.apps.get(k); if(!a){ a={key:k,path:f[0],name:f[1],icon:'',hist:[]}; nt.apps.set(k,a); }
+  else if(type==='NTP'){ const k=ntKey(f[0]||('pid:'+f[2])); let a=nt.apps.get(k); if(!a){ a={key:k,path:f[0],name:f[1],icon:nt.icons[k]||'',hist:[]}; nt.apps.set(k,a); }
     a.pids=f[2]; a.dl=+f[3]; a.ul=+f[4]; a.n=+f[5]; a.tin=+f[6]; a.tout=+f[7]; a.app=+f[8]===1; a.prot=+f[9]===1; a.seen=Date.now(); a.hist.push([a.dl,a.ul]); if(a.hist.length>60) a.hist.shift(); }
-  else if(type==='NTI'){ const a=nt.apps.get(ntKey(f[0])); if(a) a.icon=f[1]; else nt.pendIcon=nt.pendIcon||{}, nt.pendIcon[ntKey(f[0])]=f[1]; }
+  else if(type==='NTI'){ nt.icons[ntKey(f[0])]=f[1]; const a=nt.apps.get(ntKey(f[0])); if(a) a.icon=f[1]; }
   else if(type==='NTC'){ if(ntKey(f[0])===ntKey(nt.sel)) nt.conns.set([f[2],f[3],f[4],f[5],f[6],f[1]].join('|'),{pid:f[1],proto:f[2],la:f[3],lp:f[4],ra:f[5],rp:f[6],st:+f[7],dl:+f[8],ul:+f[9],seen:Date.now()}); }
   else if(type==='NTR'){ try{ nt.rules=JSON.parse(f[0])||[]; }catch(e){ nt.rules=[]; } nt.rulesLoaded=true; if(state.page==='traffic'){ ntPaintRules(); ntPaint(true); } ntEnsureBg(); }
   else if(type==='NTQ'){ const msg=f[1]+' ใช้ข้อมูลครบโควตา '+ntSize(f[3])+(f[4]==='block'?' — ตัดการเชื่อมต่อแล้ว':''); toast(msg,'bad'); send({cmd:'balloon',title:'โควตาข้อมูลเต็ม',text:msg}); run('nt_rules_list'); }
