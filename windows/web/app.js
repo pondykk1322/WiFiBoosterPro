@@ -43,6 +43,8 @@ const NAVGROUPS = [['network','เครือข่าย','globe',['dns','vpn'
 const NAVTOP=['quick'], NAVLAST=['settings'];
 let navOpen=(()=>{ try{ return new Set(JSON.parse(localStorage.getItem('wb_nav')||'null')||['network']); }catch(e){ return new Set(['network']); } })();
 function navSave(){ try{ localStorage.setItem('wb_nav',JSON.stringify([...navOpen])); }catch(e){} }
+let _lg=0;
+function wbLogo(){ _lg++; const k='lg'+_lg; const d=document.createElement('div'); d.innerHTML='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="'+k+'" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5b7cff"/><stop offset=".55" stop-color="#2aa7f0"/><stop offset="1" stop-color="#1fe0d0"/></linearGradient><radialGradient id="'+k+'s" cx=".3" cy=".15" r=".9"><stop offset="0" stop-color="#fff" stop-opacity=".45"/><stop offset=".6" stop-color="#fff" stop-opacity="0"/></radialGradient></defs><rect width="64" height="64" rx="18" fill="url(#'+k+')"/><rect width="64" height="64" rx="18" fill="url(#'+k+'s)"/><g fill="none" stroke="#fff" stroke-width="4.6" stroke-linecap="round"><path class="w1" d="M10.5 25.5a30 30 0 0 1 43 0" opacity=".55"/><path class="w2" d="M17 32a21 21 0 0 1 30 0" opacity=".8"/><path class="w3" d="M23.5 38.5a12 12 0 0 1 17 0"/></g><path class="bolt" d="M34.5 41.5 27 52.5h5l-1.8 8.5L40 49h-5.2l2.3-7.5z" fill="#fff" transform="translate(0 -3)"/></svg>'; return d.firstChild; }
 const MODES = [['balanced','สมดุล'],['game','เล่นเกม'],['stable','แก้หลุดบ่อย'],['save','ประหยัดเน็ต']];
 /* [action, icon, ชื่อ, คำอธิบาย, ข้อความยืนยัน(ถ้ามี)] */
 const QUICK = [
@@ -839,7 +841,7 @@ function settingsView(){
       row('shield','ความถี่ตรวจของ "ต่อเน็ตอัตโนมัติ"','ถี่ขึ้นหายหลุดเร็วขึ้น แต่ใช้ทรัพยากรมากขึ้นเล็กน้อย',ivSel)),
     h('div.note.info',null,'เมื่อมีฟีเจอร์เบื้องหลังเปิดอยู่ (ต่อเน็ตอัตโนมัติ, บันทึกคุณภาพเน็ต, โปรไฟล์ตามโปรแกรม) การกดปิดหน้าต่างจะย่อไปอยู่ที่ถาดระบบแทน คลิกขวาที่ไอคอนเพื่อเปิดหรือออกจากโปรแกรม'),
     h('h2',null,'ข้อมูลโปรแกรม'),h('div.list',null,
-      row('file','เวอร์ชัน','WiFi Booster Pro 4.9.0 (คอม)'+(P.portable==='1'?' · แบบพกพา เก็บข้อมูลในโฟลเดอร์ Data ข้างโปรแกรม':''),h("span.badge",null,"4.7.4")),
+      row('file','เวอร์ชัน','WiFi Booster Pro 5.0.1 (คอม)'+(P.portable==='1'?' · แบบพกพา เก็บข้อมูลในโฟลเดอร์ Data ข้างโปรแกรม':''),h("span.badge",null,"4.7.4")),
       row('file','โฟลเดอร์ไฟล์สำรอง','ค่า registry เดิมที่สำรองไว้ก่อนปรับแต่ง',btn('เปิด',()=>run('backupdir'),'small')))
   ];
 }
@@ -1212,8 +1214,8 @@ function goPage(id){
 }
 function renderNav(){
   const cur=state.page==='game'?'quick':state.page;
-  const mkItem=(id,i)=>{ const p=PAGES.find(x=>x[0]===id); return h('button.item'+(id===cur?'.on':''),{title:p[2],style:'--i:'+(i||0),onclick:()=>goPage(id)},icon(p[1]),h('span.label',null,p[2])); };
-  const items=[h('div.brand',null,h('span',null,icon('wifi')),h('b',null,'WiFi Booster Pro'))];
+  const mkItem=(id,i)=>{ const p=PAGES.find(x=>x[0]===id); return h('button.item'+(id===cur?'.on':''),{title:p[2],style:'--i:'+(i||0),onclick:()=>goPage(id)},h('span.ni',null,icon(p[1])),h('span.label',null,p[2])); };
+  const items=[h('div.brand',null,h('span.logo',null,wbLogo()),h('div',null,h('b',null,'WiFi Booster Pro'),h('small',null,'เร่งความเร็ว Wi-Fi')))];
   NAVTOP.forEach(id=>items.push(mkItem(id)));
   for(const [gid,title,ic,ids] of NAVGROUPS){
     const has=ids.includes(cur); if(has&&state.navAuto!==cur){ navOpen.add(gid); }
@@ -1323,7 +1325,7 @@ if(host) host.addEventListener('message',e=>{
 renderNav(); render(true); drawerHead();
 /* หน้าเตรียมความพร้อมกลางจอ: ปิดเมื่องานเริ่มต้นเสร็จ (อย่างน้อย 1.3 วินาที ไม่เกิน 9 วินาที) */
 (function(){
-  const el=document.getElementById('splash'); if(!el) return;
+  const el=document.getElementById('splash'); if(!el) return; try{ const sl=document.getElementById('splashLogo'); if(sl&&!sl.firstChild) sl.append(wbLogo()); }catch(e){}
   const msgs=['กำลังเตรียมความพร้อมโปรแกรม','ตรวจการ์ดเน็ตและการเชื่อมต่อ','โหลดการตั้งค่าของคุณ','เกือบพร้อมแล้ว'];
   const t0=Date.now(); let k=0; const m=document.getElementById('splashMsg');
   const mt=setInterval(()=>{ k=Math.min(k+1,msgs.length-1); if(m) m.textContent=msgs[k]; },1100);

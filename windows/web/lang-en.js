@@ -1,5 +1,7 @@
 /* พจนานุกรม English สำหรับ common/i18n.js (สร้างจากตารางแปลของโปรแกรม) */
 window.__EN={
+"เร่งความเร็ว Wi-Fi":"Wi-Fi accelerator",
+
 "ตรวจสอบและวัดผล":"Check & measure",
 "อุปกรณ์และระบบ":"Devices & system",
 
