@@ -836,14 +836,14 @@ function settingsView(){
       row('shield','ความถี่ตรวจของ "ต่อเน็ตอัตโนมัติ"','ถี่ขึ้นหายหลุดเร็วขึ้น แต่ใช้ทรัพยากรมากขึ้นเล็กน้อย',ivSel)),
     h('div.note.info',null,'เมื่อมีฟีเจอร์เบื้องหลังเปิดอยู่ (ต่อเน็ตอัตโนมัติ, บันทึกคุณภาพเน็ต, โปรไฟล์ตามโปรแกรม) การกดปิดหน้าต่างจะย่อไปอยู่ที่ถาดระบบแทน คลิกขวาที่ไอคอนเพื่อเปิดหรือออกจากโปรแกรม'),
     h('h2',null,'ข้อมูลโปรแกรม'),h('div.list',null,
-      row('file','เวอร์ชัน','WiFi Booster Pro 4.7.4 (คอม)'+(P.portable==='1'?' · แบบพกพา เก็บข้อมูลในโฟลเดอร์ Data ข้างโปรแกรม':''),h("span.badge",null,"4.7.4")),
+      row('file','เวอร์ชัน','WiFi Booster Pro 4.8.0 (คอม)'+(P.portable==='1'?' · แบบพกพา เก็บข้อมูลในโฟลเดอร์ Data ข้างโปรแกรม':''),h("span.badge",null,"4.7.4")),
       row('file','โฟลเดอร์ไฟล์สำรอง','ค่า registry เดิมที่สำรองไว้ก่อนปรับแต่ง',btn('เปิด',()=>run('backupdir'),'small')))
   ];
 }
 
 /* ---------- หน้าต่างๆ ---------- */
 /* ---------- จัดการทราฟฟิก (คล้าย NetLimiter) ---------- */
-const nt={icons:{},names:{},mode:'estats',on:false,apps:new Map(),rules:[],sel:'',conns:new Map(),tab:'graph',tot:{dl:0,ul:0,hist:[]},err:'',ui:null,rows:new Map(),timer:0,saveT:{},tickAt:0,filter:'',sort:'dl',all:false,form:{ip:'',port:'',proto:'tcp',act:'block',kb:'100'}};
+const nt={active:true,order:[],sortAt:0,rulesAt:0,icons:{},names:{},mode:'estats',on:false,apps:new Map(),rules:[],sel:'',conns:new Map(),tab:'graph',tot:{dl:0,ul:0,hist:[]},err:'',ui:null,rows:new Map(),timer:0,saveT:{},tickAt:0,filter:'',sort:'dl',all:false,form:{ip:'',port:'',proto:'tcp',act:'block',kb:'100'}};
 const NT_PROT=/^[a-z]:\\windows\\/i;
 const NT_PRIO=[['low','ต่ำ (Low)'],['normal','ปกติ (Normal)'],['high','สูง (High)']];
 function ntRate(b){ b=+b||0; if(b<1024) return b+' B/s'; if(b<1048576) return (b/1024).toFixed(b<10240?1:0)+' KB/s'; return (b/1048576).toFixed(b<10485760?2:1)+' MB/s'; }
@@ -856,7 +856,7 @@ function ntLine(type,f){
   nt.tickAt=Date.now();
   if(type==='NTT'){ nt.tot.dl=+f[1]; nt.tot.ul=+f[2]; nt.tot.hist.push([+f[1],+f[2]]); if(nt.tot.hist.length>60) nt.tot.hist.shift(); nt.err=''; }
   else if(type==='NTP'){ const k=ntKey(f[0]||('pid:'+f[2])); let a=nt.apps.get(k); if(!a){ a={key:k,path:f[0],name:f[1],icon:nt.icons[k]||'',disp:nt.names[k]||'',hist:[]}; nt.apps.set(k,a); }
-    a.pids=f[2]; a.dl=+f[3]; a.ul=+f[4]; a.n=+f[5]; a.tin=+f[6]; a.tout=+f[7]; a.app=+f[8]===1; a.prot=+f[9]===1; a.seen=Date.now(); a.hist.push([a.dl,a.ul]); if(a.hist.length>60) a.hist.shift(); }
+    a.pids=f[2]; a.dl=+f[3]; a.ul=+f[4]; a.n=+f[5]; a.tin=+f[6]; a.tout=+f[7]; a.app=+f[8]===1; if(+f[3]>0||+f[4]>0||+f[5]>0) a.lastAct=Date.now(); a.prot=+f[9]===1; a.seen=Date.now(); a.hist.push([a.dl,a.ul]); if(a.hist.length>60) a.hist.shift(); }
   else if(type==='NTI'){ const k=ntKey(f[0]); if(f[1]) nt.icons[k]=f[1]; if(f[2]) nt.names[k]=f[2]; const a=nt.apps.get(k); if(a){ if(f[1]) a.icon=f[1]; if(f[2]) a.disp=f[2]; } }
   else if(type==='NTC'){ if(ntKey(f[0])===ntKey(nt.sel)) nt.conns.set([f[2],f[3],f[4],f[5],f[6],f[1]].join('|'),{pid:f[1],proto:f[2],la:f[3],lp:f[4],ra:f[5],rp:f[6],st:+f[7],dl:+f[8],ul:+f[9],seen:Date.now()}); }
   else if(type==='NTR'){ try{ nt.rules=JSON.parse(f[0])||[]; }catch(e){ nt.rules=[]; } nt.rulesLoaded=true; if(state.page==='traffic'){ ntPaintRules(); ntPaint(true); } ntEnsureBg(); }
@@ -874,60 +874,63 @@ function ntSave(a,patch){ /* สร้างกฎจากค่าที่แ
   const i=nt.rules.findIndex(r=>r.kind==='app'&&ntKey(r.path)===ntKey(a.path)); if(i>=0) nt.rules[i]=nr; else nt.rules.push(nr);
   clearTimeout(nt.saveT[a.key]); nt.saveT[a.key]=setTimeout(()=>run('nt_rule_set',JSON.stringify(nr)),patch.ulKB!==undefined?900:150);
 }
-function ntSelect(a){ nt.sel=a?a.path:''; nt.conns.clear(); run('nt_select',nt.sel); ntPaint(true); }
+function ntSelect(a,go){ nt.sel=a?a.path:''; nt.conns.clear(); run('nt_select',nt.sel); if(go&&nt.ui&&nt.ui.sw) nt.ui.sw('rules'); ntPaintRules(); ntPaint(true); }
 function ntMkRow(a){
-  const R={a}; const prot=ntProtected(a);
-  R.ico=h('span.ntico'); R.nm=h('b.grow',null,a.name); R.pid=h('small',null); R.badge=h('span.ntbadge',{title:'โปรแกรมระบบหรือสำคัญต่อเครื่อง ห้ามปรับเด็ดขาด โปรแกรมไม่ให้ตั้งกฎกับตัวนี้'},'ห้ามปรับ'); R.dl=h('td.num'); R.ul=h('td.num');
-  const dlt='จำกัดความเร็วดาวน์โหลดรายแอปใช้ได้ในโหมดเต็ม (ต้องมีตัวดักแพ็กเก็ต WinDivert ในโฟลเดอร์โปรแกรม)';
-  R.dlOn=h('input',{type:'checkbox',disabled:true,'data-off':'1',title:dlt,onchange:()=>{ ntOff(R.dlN,prot||!R.dlOn.checked); if(R.dlOn.checked&&!(+R.dlN.value>0)) R.dlN.value=1000; ntSave(a,{dlOn:R.dlOn.checked,dlKB:Math.max(0,+R.dlN.value||0)}); }});
-  R.dlN=h('input.ntnum',{type:'number',min:1,max:1048576,placeholder:'KB/s',disabled:true,'data-off':'1',title:dlt,oninput:()=>{ const v=Math.max(0,+R.dlN.value||0); R.dlOn.checked=v>0; ntSave(a,{dlOn:v>0,dlKB:v}); }});
-  R.ulOn=h('input',{type:'checkbox',disabled:prot,'data-off':prot?'1':'',onchange:()=>{ ntOff(R.ulN,prot||!R.ulOn.checked); const v=Math.max(0,+R.ulN.value||0); if(R.ulOn.checked&&!v){ R.ulN.value=500; } ntSave(a,{ulOn:R.ulOn.checked,ulKB:Math.max(0,+R.ulN.value||0)}); }});
-  R.ulN=h('input.ntnum',{type:'number',min:1,max:1048576,placeholder:'KB/s',disabled:prot,'data-off':prot?'1':'',oninput:()=>{ const v=Math.max(0,+R.ulN.value||0); R.ulOn.checked=v>0; ntSave(a,{ulOn:v>0,ulKB:v}); }});
-  R.pr=dropdown(NT_PRIO,'normal',v=>ntSave(a,{prio:v}),'ลำดับความสำคัญ'); if(prot){ ntOff(R.pr,true); }
-  R.bk=h('button.ntblk',{type:'button',disabled:prot,'data-off':prot?'1':'',title:prot?'โปรเซสของระบบ ป้องกันไม่ให้บล็อก':'สลับ อนุญาต / บล็อก',onclick:async e=>{ e.stopPropagation(); const r=ntRuleOf(a.path); const on=!(r&&r.block);
-    if(on&&!await confirmBox('บล็อก '+a.name,'จะสร้างกฎ Windows Firewall ปิดการเชื่อมต่อขาเข้า/ขาออกของโปรแกรมนี้ ตัดทันที (ลบกฎได้จากหน้านี้)','บล็อก')) return;
-    ntSave(a,{block:on}); ntPaint(); }},'อนุญาต');
-  R.tr=h('tr',{onclick:e=>{ if(e.target.closest('input,button,.dd')) return; ntSelect(a); }},
-    h('td',null,h('div.ntname',null,R.ico,h('div.grow',null,R.nm,R.pid),R.badge)),R.dl,R.ul,
-    h('td.ntlim',null,R.dlOn,R.dlN),h('td.ntlim',null,R.ulOn,R.ulN),h('td',null,R.pr),h('td',null,R.bk));
+  const prot=ntProtected(a);
+  const R={a}; R.ico=h('span.ntico'); R.nm=h('b',null,a.name); R.pid=h('small',null); R.badge=h('span.ntbadge',{title:'โปรแกรมระบบหรือสำคัญต่อเครื่อง ห้ามปรับเด็ดขาด โปรแกรมไม่ให้ตั้งกฎกับตัวนี้'},'ห้ามปรับ');
+  R.dl=h('td.num'); R.ul=h('td.num'); R.st=h('td.ntst');
+  R.cfg=prot?h('span.sub',null,'—'):btn('ตั้งค่า',()=>ntSelect(a,true),'sm');
+  R.tr=h('tr',{onclick:e=>{ if(e.target.closest('button')) return; ntSelect(a,false); }},
+    h('td',null,h('div.ntname',null,R.ico,h('div.grow',null,R.nm,R.pid),R.badge)),R.dl,R.ul,R.st,h('td',null,R.cfg));
   return R;
+}
+function ntChips(a){
+  const r=ntRuleOf(a.path); const c=[];
+  if(r){ if(r.block||r.qBlocked) c.push(['บล็อก','bad']); if(r.dlOn) c.push(['DL '+r.dlKB+' KB/s','']); if(r.ulOn) c.push(['UL '+r.ulKB+' KB/s','']); if(r.prio&&r.prio!=='normal') c.push([r.prio==='high'?'สำคัญสูง':'สำคัญต่ำ','']); if(r.qOn) c.push(['โควตา','']); }
+  return c;
+}
+function ntVisible(a,now){
+  if(nt.sel&&ntKey(nt.sel)===a.key) return true;
+  const act=a.n>0||a.dl>0||a.ul>0||(a.lastAct&&now-a.lastAct<15000);
+  return nt.active?act:(a.app||act);
 }
 function ntPaint(force){
   const U=nt.ui; if(!U||!U.body.isConnected) return;
   const now=Date.now();
   for(const [k,a] of nt.apps){ if(now-a.seen>8000){ nt.apps.delete(k); const R=nt.rows.get(k); if(R){ R.tr.remove(); nt.rows.delete(k); } } }
-  let list=[...nt.apps.values()]; if(!nt.all) list=list.filter(a=>a.app||a.n>0||a.dl>0||a.ul>0);
+  let list=[...nt.apps.values()].filter(a=>ntVisible(a,now));
   const q=nt.filter.trim().toLowerCase(); if(q) list=list.filter(a=>a.name.toLowerCase().includes(q)||(a.disp||'').toLowerCase().includes(q)||String(a.pids).includes(q));
-  const sk=nt.sort; list.sort((x,y)=>sk==='name'?(x.disp||x.name).localeCompare(y.disp||y.name):sk==='ul'?(y.ul-x.ul):(y.dl-x.dl)||(y.ul-x.ul));
-  const order=[];
-  for(const a of list){
-    let R=nt.rows.get(a.key); if(!R){ R=ntMkRow(a); nt.rows.set(a.key,R); }
-    R.a=a; order.push(R);
+  /* เรียงใหม่ทุก 5 วินาที และไม่เรียงตอนเมาส์อยู่บนตาราง เพื่อให้คลิกแถวได้ง่าย */
+  if(force===true||(!U.hover&&now-nt.sortAt>5000)||!nt.order.length){
+    nt.sortAt=now; const sk=nt.sort;
+    nt.order=list.slice().sort((x,y)=>sk==='name'?(x.disp||x.name).localeCompare(y.disp||y.name):sk==='ul'?(y.ul-x.ul):(y.dl-x.dl)||(y.ul-x.ul)).map(a=>a.key);
+  }
+  const keys=new Set(list.map(a=>a.key));
+  const ordered=nt.order.filter(k=>keys.has(k)); for(const a of list) if(!ordered.includes(a.key)) ordered.push(a.key);
+  nt.order=ordered;
+  const rows=[];
+  for(const k of ordered){
+    const a=nt.apps.get(k); if(!a) continue;
+    let R=nt.rows.get(k); if(!R){ R=ntMkRow(a); nt.rows.set(k,R); }
+    R.a=a; rows.push(R);
     const dn0=a.disp||a.name; if(R.nm.textContent!==dn0){ R.nm.textContent=dn0; R.nm.title=a.name; }
-    if(a.icon&&R.icoSet!==a.icon){ R.icoSet=a.icon; const im=h('img',{src:'data:image/png;base64,'+a.icon,alt:''}); R.ico.replaceChildren(im); R.ico.classList.add('img'); }
+    if(a.icon&&R.icoSet!==a.icon){ R.icoSet=a.icon; R.ico.replaceChildren(h('img',{src:'data:image/png;base64,'+a.icon,alt:''})); R.ico.classList.add('img'); }
     else if(!a.icon&&!R.icoSet){ R.ico.textContent=(a.name[0]||'?').toUpperCase(); }
     R.dl.textContent=ntRate(a.dl); R.ul.textContent=ntRate(a.ul);
     R.dl.classList.toggle('hot',a.dl>0); R.ul.classList.toggle('hot',a.ul>0);
     const pids=String(a.pids||'').split(','); R.pid.textContent='PID '+(pids[0]||'-')+(pids.length>1?' +'+(pids.length-1):'')+' · '+a.n+' การเชื่อมต่อ';
-    const r=ntRuleOf(a.path), prot=ntProtected(a);
-    if(document.activeElement!==R.ulN){ R.ulN.value=r&&r.ulKB?r.ulKB:''; }
-    if(document.activeElement!==R.ulOn) R.ulOn.checked=!!(r&&r.ulOn);
-    const dv=nt.mode==='div'&&!prot; ntOff(R.dlOn,!dv); ntOff(R.dlN,!dv);
-    if(document.activeElement!==R.dlN) R.dlN.value=r&&r.dlKB?r.dlKB:''; if(document.activeElement!==R.dlOn) R.dlOn.checked=!!(r&&r.dlOn);
-    ntOff(R.ulN,prot);
-    if(R.pr.value!==(r?r.prio:'normal')) R.pr.value=r?r.prio:'normal';
-    const dn=!!(r&&(r.block||r.qBlocked)); R.bk.textContent=dn?'บล็อกอยู่':'อนุญาต'; R.bk.classList.toggle('deny',dn);
-    R.badge.style.display=prot?'':'none'; R.tr.classList.toggle('prot',prot);
+    const prot=ntProtected(a); R.badge.style.display=prot?'':'none'; R.tr.classList.toggle('prot',prot);
+    const ch=ntChips(a).map(x=>x[0]+(x[1]?'!':'')).join('|'); if(R.chips!==ch){ R.chips=ch; R.st.replaceChildren(...ntChips(a).map(([t,c])=>h('span.ntchip'+(c?'.'+c:''),null,t))); }
     R.tr.classList.toggle('sel',ntKey(nt.sel)===a.key);
   }
-  /* เรียงแถวเฉพาะเมื่อลำดับเปลี่ยน และไม่รบกวนตอนกำลังพิมพ์ */
-  const cur=[...U.body.children]; const same=cur.length===order.length&&cur.every((c,i)=>c===order[i].tr);
-  if(!same&&!U.body.contains(document.activeElement)) U.body.replaceChildren(...order.map(R=>R.tr));
-  else if(!same&&cur.length!==order.length){ for(const R of order) if(!R.tr.isConnected) U.body.append(R.tr); for(const c of cur) if(!order.some(R=>R.tr===c)) c.remove(); }
-  U.empty.style.display=order.length?'none':'';
+  const cur=[...U.body.children]; const same=cur.length===rows.length&&cur.every((c,i)=>c===rows[i].tr);
+  if(!same) U.body.replaceChildren(...rows.map(R=>R.tr));
+  for(const [k,R] of nt.rows) if(!keys.has(k)&&R.tr.isConnected) R.tr.remove();
+  U.empty.style.display=rows.length?'none':'';
   U.tot.textContent='ดาวน์โหลดรวม '+ntRate(nt.tot.dl)+'   อัปโหลดรวม '+ntRate(nt.tot.ul)+'   '+(nt.mode==='div'?'โหมดเต็ม':'โหมดพื้นฐาน');
   U.err.textContent=nt.err||(nt.apps.size===0&&nt.tickAt?'ยังไม่พบการรับส่งข้อมูล หากเปิดโปรแกรมที่ใช้เน็ตอยู่แล้วแต่ตัวเลขเป็น 0 ให้ปิดแล้วเปิดโปรแกรมนี้ด้วยสิทธิ์ผู้ดูแลระบบ':'');
   ntPaintDetail();
+  if(nt.tab==='rules'&&now-nt.rulesAt>4000&&!(U.editor.contains(document.activeElement))&&!document.querySelector('.ddpop')) ntPaintRules();
 }
 function ntSelApp(){ return nt.sel?nt.apps.get(ntKey(nt.sel)):null; }
 function ntChart(cv,hist){
@@ -960,40 +963,90 @@ function ntRuleText(r){
   if(r.qOn) p.push('โควตา '+ntSize((r.used||0))+' / '+ntSize(r.qMB*1048576)+(r.qPeriod==='day'?' ต่อวัน':r.qPeriod==='month'?' ต่อเดือน':'')+' → '+(r.qAct==='block'?'ตัดการเชื่อมต่อ':'แจ้งเตือน')+(r.qBlocked?' (ถูกตัดอยู่)':''));
   return p.join(' · ')||'—';
 }
+function ntEditor(a,compact){
+  const box=h('div.nted');
+  if(ntProtected(a)){ box.append(h('p.sub',null,'โปรแกรมนี้ห้ามปรับ (เป็นของระบบหรือสำคัญต่อเครื่อง)')); return box; }
+  const r=ntRuleOf(a.path)||{}; const div=nt.mode==='div';
+  const lim=(label,onK,kbK,dis)=>{
+    const inp=h('input.ntnum',{type:'number',min:1,max:1048576,placeholder:'KB/s',value:r[kbK]||'',disabled:dis});
+    const st=h('small',null,r[onK]&&r[kbK]?'ตอนนี้จำกัด '+r[kbK]+' KB/s':'ไม่จำกัด');
+    const set=()=>{ const v=Math.max(0,Math.round(+inp.value||0)); if(v<1){ toast('ใส่ความเร็วที่จะจำกัด (KB/s)','bad'); return; } const p={}; p[onK]=true; p[kbK]=v; ntSave(a,p); st.textContent='ตอนนี้จำกัด '+v+' KB/s'; };
+    const off=()=>{ const p={}; p[onK]=false; ntSave(a,p); st.textContent='ไม่จำกัด'; inp.value=''; };
+    return h('div.ntedrow',null,h('b',null,label),inp,btn('จำกัด',set,'sm primary'),btn('เลิกจำกัด',off,'sm'),st);
+  };
+  const dl=lim('จำกัดดาวน์โหลด','dlOn','dlKB',!div), ul=lim('จำกัดอัปโหลด','ulOn','ulKB',false);
+  if(!div) dl.append(h('small',{style:'color:var(--warn)'},'ใช้ได้ในโหมดเต็มเท่านั้น'));
+  const pr=dropdown(NT_PRIO,r.prio||'normal',v=>{ ntSave(a,{prio:v}); toast('บันทึกลำดับความสำคัญแล้ว'); },'ลำดับความสำคัญ');
+  const blocked=!!(r.block||r.qBlocked);
+  const bk=btn(blocked?'ยกเลิกการบล็อก':'บล็อกโปรแกรมนี้',async()=>{ if(!blocked&&!await confirmBox('บล็อก '+(a.disp||a.name),'จะสร้างกฎ Windows Firewall ปิดการเชื่อมต่อขาเข้า/ขาออกของโปรแกรมนี้ทันที (ยกเลิกได้จากหน้านี้)','บล็อก')) return; ntSave(a,{block:!blocked}); setTimeout(()=>{ ntPaintRules(); ntPaint(true); },400); },blocked?'sm':'sm danger');
+  box.append(dl,ul,h('div.ntedrow',null,h('b',null,'ความสำคัญ'),pr,h('small',null,'ต่ำ = ช้าลงแต่ไม่ช้าเกินไป · ปกติ · สูง = ได้ก่อน')),h('div.ntedrow',null,h('b',null,'การเชื่อมต่อ'),bk,h('small',null,blocked?'ตอนนี้ถูกบล็อก':'ตอนนี้อนุญาต')));
+  return box;
+}
+function ntQuotaForm(a){
+  const q=h('div.nted');
+  if(!a||ntProtected(a)){ q.append(h('p.sub',null,a?'โปรแกรมของระบบตั้งโควตาไม่ได้':'เลือกแอปก่อน แล้วตั้งโควตาข้อมูลที่นี่')); return q; }
+  const r=ntRuleOf(a.path)||{}; const gb=r.qMB>=1024&&r.qMB%1024===0;
+  const amt=h('input.ntnum',{type:'number',min:1,value:r.qMB?(gb?r.qMB/1024:r.qMB):'',placeholder:'จำนวน'});
+  const unit=dropdown([['MB','MB'],['GB','GB']],gb?'GB':'MB',()=>{},'หน่วย'), act=dropdown([['notify','แจ้งเตือน'],['block','ตัดการเชื่อมต่อ']],r.qAct||'notify',()=>{},'เมื่อครบ'), per=dropdown([['none','รวมตลอด'],['day','รายวัน'],['month','รายเดือน']],r.qPeriod||'none',()=>{},'รอบ');
+  const apply=btn('บันทึกโควตา',()=>{ const n=Math.max(0,+amt.value||0); const mb=Math.round(unit.value==='GB'?n*1024:n); if(mb<1){ toast('ใส่จำนวนข้อมูลก่อน','bad'); return; } ntSave(a,{qOn:true,qMB:mb,qAct:act.value,qPeriod:per.value}); toast('บันทึกโควตาแล้ว'); setTimeout(ntPaintRules,500); },'sm primary');
+  const off=btn('ปิดโควตา',()=>{ ntSave(a,{qOn:false}); toast('ปิดโควตาแล้ว'); setTimeout(ntPaintRules,500); },'sm');
+  q.append(h('div.ntform',null,amt,unit,per,act,apply,r.qOn?off:null),h('small',null,r.qOn?'ตอนนี้ใช้ไป '+ntSize(r.used||0)+' จาก '+ntSize(r.qMB*1048576):'ยังไม่ได้ตั้งโควตา'));
+  return q;
+}
 function ntPaintRules(){
   const U=nt.ui; if(!U||!U.rules.isConnected) return;
-  const items=nt.rules.map(r=>h('div.ntrule',null,h('div.grow',null,h('b',null,r.name),h('small',null,(r.kind==='app'?'โปรแกรม · ':'')+ntRuleText(r))),
+  nt.rulesAt=Date.now();
+  const items=nt.rules.map(r=>h('div.ntrule',null,h('div.grow',null,h('b',null,r.name),h('small',null,ntRuleText(r))),
     r.qOn?btn('รีเซ็ตโควตา',()=>run('nt_quota_reset',r.id),'sm'):null, btn('ลบ',()=>run('nt_rule_del',r.id),'sm','trash')));
-  U.rules.replaceChildren(...(items.length?items:[h('p.sub',null,'ยังไม่มีกฎ ตั้งค่าในตารางด้านบน')]));
-  /* ฟอร์มโควตาของแอปที่เลือก */
-  const a=ntSelApp(); const q=U.quota; q.replaceChildren();
-  if(!a||ntProtected(a)){ q.append(h('p.sub',null,a?'โปรแกรมของระบบตั้งโควตาไม่ได้':'เลือกแอปจากตารางก่อน แล้วตั้งโควตาข้อมูลที่นี่')); return; }
-  const r=ntRuleOf(a.path)||{}; const gb=r.qMB>=1024&&r.qMB%1024===0;
-  const on=h('input.switch',{type:'checkbox',checked:!!r.qOn}), amt=h('input.ntnum',{type:'number',min:1,value:r.qMB?(gb?r.qMB/1024:r.qMB):'',placeholder:'จำนวน'});
-  const unit=dropdown([['MB','MB'],['GB','GB']],gb?'GB':'MB',()=>{},'หน่วย'), act=dropdown([['notify','แจ้งเตือน'],['block','ตัดการเชื่อมต่อ']],r.qAct||'notify',()=>{},'เมื่อครบ'), per=dropdown([['none','รวมตลอด'],['day','รายวัน'],['month','รายเดือน']],r.qPeriod||'none',()=>{},'รอบ');
-  const apply=btn('บันทึกโควตา',()=>{ const n=Math.max(0,+amt.value||0); const mb=Math.round(unit.value==='GB'?n*1024:n); if(on.checked&&mb<1){ toast('ใส่จำนวนข้อมูลก่อน','bad'); return; } ntSave(a,{qOn:on.checked&&mb>0,qMB:mb,qAct:act.value,qPeriod:per.value}); toast('บันทึกโควตาแล้ว'); },'primary');
-  q.append(h('div.ntform',null,h('label.ntlbl',null,on,'เปิดโควตาให้ '+a.name),amt,unit,per,act,apply));
+  U.rules.replaceChildren(...(items.length?items:[h('p.sub',null,'ยังไม่มีกฎ เลือกแอปด้านบนเพื่อตั้งค่า')]));
+  const now=Date.now();
+  const cands=[...nt.apps.values()].filter(a=>ntVisible(a,now)&&!ntProtected(a)).sort((x,y)=>(x.disp||x.name).localeCompare(y.disp||y.name));
+  const selA=ntSelApp(); if(selA&&!cands.includes(selA)&&!ntProtected(selA)) cands.unshift(selA);
+  const opts=cands.map(a=>[a.path,a.disp||a.name]); if(!opts.length) opts.push(['','(ยังไม่มีแอปที่เลือกได้)']);
+  const cur=selA&&!ntProtected(selA)?selA.path:'';
+  const pick=dropdown([['','— เลือกแอป —']].concat(opts),cur,v=>{ const a=v?nt.apps.get(ntKey(v)):null; ntSelect(a,false); },'เลือกแอป');
+  U.editor.replaceChildren(h('div.ntedrow',null,h('b',null,'เลือกแอป'),pick,h('small',null,'แอปที่เลือกได้คือแอปที่แสดงในตารางด้านบน (หรือคลิกปุ่ม ตั้งค่า ในตาราง)')),
+    selA&&!ntProtected(selA)?ntEditor(selA):h('p.sub',null,'เลือกแอปเพื่อจำกัดความเร็ว ตั้งความสำคัญ หรือบล็อก'),
+    h('h3',null,'โควตาข้อมูล'),ntQuotaForm(selA&&!ntProtected(selA)?selA:null));
+}
+function ntCheckTop(){
+  const U=nt.ui; if(!U) return;
+  const list=[...nt.apps.values()].filter(a=>!ntProtected(a)&&(a.tin+a.tout)>0).sort((x,y)=>(y.tin+y.tout)-(x.tin+x.tout)).slice(0,5);
+  U.top.replaceChildren();
+  U.top.style.display='';
+  U.top.append(h('div.ntdh',null,h('div.grow',null,h('b',null,'โปรแกรมที่ใช้อินเทอร์เน็ตเยอะที่สุด'),h('small',null,'นับตั้งแต่โปรแกรมเริ่มอ่านทราฟฟิก · ปรับได้ที่นี่เลย')),btn('เช็คใหม่',ntCheckTop,'sm'),btn('ปิด',()=>{ U.top.style.display='none'; },'sm')));
+  if(!list.length){ U.top.append(h('p.sub',null,'ยังไม่มีข้อมูลการใช้เน็ต รอสักครู่แล้วลองใหม่')); return; }
+  const max=Math.max(...list.map(a=>a.tin+a.tout));
+  list.forEach((a,i)=>{
+    const ico=h('span.ntico'); if(a.icon){ ico.classList.add('img'); ico.append(h('img',{src:'data:image/png;base64,'+a.icon,alt:''})); } else ico.textContent=(a.name[0]||'?').toUpperCase();
+    const tot=a.tin+a.tout;
+    U.top.append(h('div.nttopitem',null,
+      h('div.ntdh',null,h('b',null,'#'+(i+1)),ico,h('div.grow',null,h('b',null,a.disp||a.name),h('small',null,'รวม '+ntSize(tot)+' (↓ '+ntSize(a.tin)+' ↑ '+ntSize(a.tout)+') · ตอนนี้ ↓ '+ntRate(a.dl)+' ↑ '+ntRate(a.ul))),
+      ),h('div.ntbar',null,h('i',{style:'width:'+Math.max(2,Math.round(100*tot/max))+'%'})),ntEditor(a)));
+  });
 }
 function ntView(){
   const body=h('tbody'), empty=h('div.ntempty',null,'กำลังอ่านข้อมูลการใช้เน็ตของแต่ละโปรแกรม…');
   const tot=h('span.grow.nttot'), err=h('p.ntwarn');
   const search=h('input',{type:'search',placeholder:'ค้นหาชื่อแอปหรือ PID',value:nt.filter,oninput:e=>{ nt.filter=e.target.value; ntPaint(); }});
-  const allB=h('label.ntlbl',null,h('input.switch',{type:'checkbox',checked:nt.all,onchange:e=>{ nt.all=e.target.checked; ntPaint(); }}),'แสดงทุกโปรเซส');
+  const allB=h('label.ntlbl',null,h('input.switch',{type:'checkbox',checked:nt.active,onchange:e=>{ nt.active=e.target.checked; ntPaint(true); }}),'แสดงแค่แอปที่กำลังใช้งานอยู่');
+  const topB=btn('เช็คแอปที่ใช้เน็ตเยอะสุด',()=>ntCheckTop(),'sm primary'); const top=h('div.panel.nttop2',{style:'display:none'});
   const sortD=dropdown([['dl','เรียงตามดาวน์โหลด'],['ul','เรียงตามอัปโหลด'],['name','เรียงตามชื่อ']],nt.sort,v=>{ nt.sort=v; ntPaint(); },'เรียง');
-  const table=h('div.nttable',null,h('table',null,h('thead',null,h('tr',null,['แอปพลิเคชัน','ดาวน์โหลด','อัปโหลด','จำกัด DL','จำกัด UL (KB/s)','ความสำคัญ','การเชื่อมต่อ'].map(t=>h('th',null,t)))),body),empty);
+  const table=h('div.nttable',null,h('table',null,h('thead',null,h('tr',null,['แอปพลิเคชัน','ดาวน์โหลด','อัปโหลด','สถานะกฎ',''].map(t=>h('th',null,t)))),body),empty);
   const cv=h('canvas.ntcv'), dtitle=h('b'), dsub=h('small');
   const cbody=h('tbody'), cempty=h('div.ntempty');
   const conn=h('div.nttable.sm',null,h('table',null,h('thead',null,h('tr',null,['PID','โปรโตคอล','IP ปลายทาง','พอร์ต','ต้นทาง','สถานะ','↓','↑'].map(t=>h('th',null,t)))),cbody),cempty);
-  const rules=h('div.ntrules'), quota=h('div');
+  const rules=h('div.ntrules'), quota=h('div'), editor=h('div.nteditor');
   const tabs=h('div.nttabs'); const panes={};
   const mk=(id,t,el)=>{ panes[id]=el; };
   const graph=h('div',null,h('div.ntdh',null,h('div.grow',null,dtitle,dsub),h('span.ntleg',null,h('i.d'),'ดาวน์โหลด',h('i.u'),'อัปโหลด')),cv,h('h3',null,'การเชื่อมต่อ'),conn);
-  const rulesPane=h('div',null,h('h3',null,'กฎที่ใช้อยู่'),rules,h('h3',null,'โควตาข้อมูลของแอปที่เลือก'),quota,h('div.bar',{style:'margin-top:14px'},btn('ลบกฎทั้งหมดของโปรแกรม',async()=>{ if(await confirmBox('ลบกฎทั้งหมด','จะลบกฎบล็อก/จำกัดความเร็ว/โควตาทั้งหมดที่โปรแกรมนี้สร้างไว้ (กฎไฟร์วอลล์และ QoS ของโปรแกรมอื่นไม่ถูกแตะ)','ลบทั้งหมด')) run('nt_rules_clear'); },'','trash')));
+  const rulesPane=h('div',null,editor,h('h3',null,'กฎที่ใช้อยู่'),rules,h('div.bar',{style:'margin-top:14px'},btn('ลบกฎทั้งหมดของโปรแกรม',async()=>{ if(await confirmBox('ลบกฎทั้งหมด','จะลบกฎบล็อก/จำกัดความเร็ว/โควตาทั้งหมดที่โปรแกรมนี้สร้างไว้ (กฎไฟร์วอลล์และ QoS ของโปรแกรมอื่นไม่ถูกแตะ)','ลบทั้งหมด')) run('nt_rules_clear'); },'','trash')));
   const sw=t=>{ nt.tab=t; graph.style.display=t==='graph'?'':'none'; rulesPane.style.display=t==='rules'?'':'none'; [...tabs.children].forEach(b=>b.classList.toggle('on',b.dataset.t===t)); if(t==='rules') ntPaintRules(); else ntPaintDetail(); };
   [['graph','กราฟและการเชื่อมต่อ'],['rules','กฎและโควตา']].forEach(([id,t])=>tabs.append(h('button',{type:'button','data-t':id,onclick:()=>sw(id)},t)));
-  const note=h('p.ntnote',null,'แสดงโปรแกรมที่เปิดอยู่เหมือน Task Manager (ป้าย \u201Cห้ามปรับ\u201D = โปรแกรมระบบ ปรับไม่ได้) · โหมดเต็มใช้ตัวดักแพ็กเก็ต WinDivert นับและจำกัดได้ทั้ง TCP/UDP/IPv6 ทั้งดาวน์โหลดและอัปโหลด · ต่ำ (Low) = เหลือประมาณ 30% ของความเร็วเน็ต (เหลือ 10% เมื่อมีแอประดับสูงกำลังใช้งาน) · ปกติ = ไม่จำกัด แต่ถูกลดเหลือ 70% เมื่อมีแอประดับสูงใช้เน็ตอยู่ · สูง (High) = ไม่จำกัดและได้ความเร็วก่อน · การจำกัดทำงานเมื่อโปรแกรมนี้เปิดอยู่เท่านั้น (ปิดโปรแกรมแล้วกลับเป็นปกติ)');
-  nt.ui={body,empty,tot,err,cv,dtitle,dsub,cbody,cempty,rules,quota}; nt.rows.clear();
-  const el=h('div.ntwrap',null,h('div.panel.nttop',null,tot,search,allB,sortD),err,table,h('div.panel.ntdetail',null,tabs,graph,rulesPane),note);
+  const note=h('p.ntnote',null,'ตารางนี้ใช้ดูอย่างเดียว คลิกแถวหรือกดปุ่ม ตั้งค่า เพื่อปรับในแท็บ กฎและโควตา · แสดงโปรแกรมเหมือน Task Manager (ป้าย \u201Cห้ามปรับ\u201D = โปรแกรมระบบ ปรับไม่ได้) · โหมดเต็มใช้ตัวดักแพ็กเก็ต WinDivert นับและจำกัดได้ทั้ง TCP/UDP/IPv6 ทั้งดาวน์โหลดและอัปโหลด · ต่ำ (Low) = เหลือประมาณ 30% ของความเร็วเน็ต (เหลือ 10% เมื่อมีแอประดับสูงกำลังใช้งาน) · ปกติ = ไม่จำกัด แต่ถูกลดเหลือ 70% เมื่อมีแอประดับสูงใช้เน็ตอยู่ · สูง (High) = ไม่จำกัดและได้ความเร็วก่อน · การจำกัดทำงานเมื่อโปรแกรมนี้เปิดอยู่เท่านั้น (ปิดโปรแกรมแล้วกลับเป็นปกติ)');
+  nt.ui={body,empty,tot,err,cv,dtitle,dsub,cbody,cempty,rules,quota,editor,top,sw,hover:false}; nt.rows.clear(); nt.order=[];
+  table.addEventListener('mouseenter',()=>{ nt.ui.hover=true; }); table.addEventListener('mouseleave',()=>{ nt.ui.hover=false; });
+  const el=h('div.ntwrap',null,h('div.panel.nttop',null,tot,search,allB,sortD,topB),top,err,table,h('div.panel.ntdetail',null,tabs,graph,rulesPane),note);
   setTimeout(()=>{ sw(nt.tab); ntPaint(true); ntPaintRules(); },0);
   return el;
 }

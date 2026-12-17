@@ -55,7 +55,7 @@ header{margin-bottom:20px}
 .ntwrap{display:flex;flex-direction:column;gap:14px}
 .nttop{display:flex;align-items:center;gap:12px;flex-wrap:wrap;padding:12px 16px}.nttop input[type=search]{width:240px}.nttot{font-weight:700;white-space:pre}
 .ntwarn{color:var(--warn);margin:0;font-size:13px}.ntwarn:empty{display:none}
-.nttable{background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:auto;max-height:46vh}.nttable.sm{max-height:240px;border-radius:12px}
+.nttable{background:var(--panel);border:1px solid var(--line);border-radius:16px;overflow:auto}.nttable.sm{max-height:240px;border-radius:12px}
 .nttable table{width:100%;border-collapse:collapse;font-size:13.5px}.nttable th{position:sticky;top:0;background:var(--panel2);text-align:left;padding:9px 12px;font-weight:600;color:var(--muted);white-space:nowrap;z-index:1}
 .nttable td{padding:8px 12px;border-top:1px solid var(--line);vertical-align:middle}.nttable tbody tr{cursor:pointer;transition:background .15s}.nttable tbody tr:hover{background:var(--soft)}.nttable tr.sel{background:#4c7dff22}
 .nttable td.num{font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--muted)}.nttable td.num.hot{color:var(--text);font-weight:600}
@@ -76,6 +76,10 @@ input.ntnum{width:76px;min-height:34px;padding:4px 8px;border-radius:9px;backgro
 .ntnote{color:var(--muted);font-size:12.5px;line-height:1.6;margin:0}
 .ntbadge{flex:none;font-size:11px;font-weight:700;padding:2px 8px;border-radius:99px;background:#f4737a22;color:var(--bad);border:1px solid var(--bad);white-space:nowrap}.nttable tr.prot .ntico{opacity:.8}
 #progress,#progress.on{display:none}
+.nttable th{position:static}.nttable.sm th{position:sticky}
+.ntchip{display:inline-block;font-size:11.5px;padding:2px 8px;border-radius:99px;background:var(--soft);border:1px solid var(--line);margin:0 4px 2px 0;white-space:nowrap}.ntchip.bad{color:var(--bad);border-color:var(--bad)}
+.nted{display:flex;flex-direction:column;gap:10px;margin:8px 0}.ntedrow,.ntform,.ntdh{display:flex;flex-wrap:wrap;align-items:center;gap:8px}.ntedrow>b{min-width:120px}.ntnum{width:110px;min-height:36px;padding:4px 8px}
+.nttop2{margin:10px 0;display:flex;flex-direction:column;gap:10px}.nttopitem{border:1px solid var(--line);border-radius:12px;padding:10px 12px}.ntbar{height:6px;background:var(--soft);border-radius:99px;margin:8px 0;overflow:hidden}.ntbar i{display:block;height:100%;background:var(--accent,#4c7dff)}
 </style>
 </head>
 <body>
