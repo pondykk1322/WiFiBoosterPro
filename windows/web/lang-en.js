@@ -1,5 +1,8 @@
 /* พจนานุกรม English สำหรับ common/i18n.js (สร้างจากตารางแปลของโปรแกรม) */
 window.__EN={
+"ตรวจสอบและวัดผล":"Check & measure",
+"อุปกรณ์และระบบ":"Devices & system",
+
 "แสดงแค่แอปที่กำลังใช้งานอยู่":"Show only apps in use now",
 "เช็คแอปที่ใช้เน็ตเยอะสุด":"Find top data users",
 "สถานะกฎ":"Rules",

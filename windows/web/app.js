@@ -39,7 +39,10 @@ const PAGES = [
   ['tools','tool','เครื่องมือ','สำรอง คืนค่า และเครื่องมือของ Windows'],
   ['settings','gear','ตั้งค่า','ธีม การทำงานเบื้องหลัง และข้อมูลโปรแกรม']
 ];
-const NAVGROUPS = [['ใช้งาน',['quick']],['เครือข่าย',['dns','vpn','ipv4','profiles']],['ปรับแต่ง',['tweaks','driver','rules']],['ตรวจสอบ',['health','speed','traffic','devices','lan','diag','quality']],['อุปกรณ์',['phone']],['ระบบ',['tools','settings']]];
+const NAVGROUPS = [['network','เครือข่าย','globe',['dns','vpn','ipv4','profiles','lan','devices']],['tune','ปรับแต่ง','sliders',['tweaks','driver','rules']],['check','ตรวจสอบ','gauge',['health','diag','speed','quality','traffic']],['sys','เครื่องมือ','tool',['phone','tools']]];
+const NAVTOP=['quick'], NAVLAST=['settings'];
+let navOpen=(()=>{ try{ return new Set(JSON.parse(localStorage.getItem('wb_nav')||'null')||['network']); }catch(e){ return new Set(['network']); } })();
+function navSave(){ try{ localStorage.setItem('wb_nav',JSON.stringify([...navOpen])); }catch(e){} }
 const MODES = [['balanced','สมดุล'],['game','เล่นเกม'],['stable','แก้หลุดบ่อย'],['save','ประหยัดเน็ต']];
 /* [action, icon, ชื่อ, คำอธิบาย, ข้อความยืนยัน(ถ้ามี)] */
 const QUICK = [
@@ -836,7 +839,7 @@ function settingsView(){
       row('shield','ความถี่ตรวจของ "ต่อเน็ตอัตโนมัติ"','ถี่ขึ้นหายหลุดเร็วขึ้น แต่ใช้ทรัพยากรมากขึ้นเล็กน้อย',ivSel)),
     h('div.note.info',null,'เมื่อมีฟีเจอร์เบื้องหลังเปิดอยู่ (ต่อเน็ตอัตโนมัติ, บันทึกคุณภาพเน็ต, โปรไฟล์ตามโปรแกรม) การกดปิดหน้าต่างจะย่อไปอยู่ที่ถาดระบบแทน คลิกขวาที่ไอคอนเพื่อเปิดหรือออกจากโปรแกรม'),
     h('h2',null,'ข้อมูลโปรแกรม'),h('div.list',null,
-      row('file','เวอร์ชัน','WiFi Booster Pro 4.8.0 (คอม)'+(P.portable==='1'?' · แบบพกพา เก็บข้อมูลในโฟลเดอร์ Data ข้างโปรแกรม':''),h("span.badge",null,"4.7.4")),
+      row('file','เวอร์ชัน','WiFi Booster Pro 4.9.0 (คอม)'+(P.portable==='1'?' · แบบพกพา เก็บข้อมูลในโฟลเดอร์ Data ข้างโปรแกรม':''),h("span.badge",null,"4.7.4")),
       row('file','โฟลเดอร์ไฟล์สำรอง','ค่า registry เดิมที่สำรองไว้ก่อนปรับแต่ง',btn('เปิด',()=>run('backupdir'),'small')))
   ];
 }
@@ -1209,12 +1212,21 @@ function goPage(id){
 }
 function renderNav(){
   const cur=state.page==='game'?'quick':state.page;
+  const mkItem=(id,i)=>{ const p=PAGES.find(x=>x[0]===id); return h('button.item'+(id===cur?'.on':''),{title:p[2],style:'--i:'+(i||0),onclick:()=>goPage(id)},icon(p[1]),h('span.label',null,p[2])); };
   const items=[h('div.brand',null,h('span',null,icon('wifi')),h('b',null,'WiFi Booster Pro'))];
-  for(const [title,ids] of NAVGROUPS){
-    items.push(h('div.navgrp',null,title));
-    for(const id of ids){ const p=PAGES.find(x=>x[0]===id);
-      items.push(h('button.item'+(id===cur?'.on':''),{title:p[2],onclick:()=>goPage(id)},icon(p[1]),h('span.label',null,p[2]))); }
+  NAVTOP.forEach(id=>items.push(mkItem(id)));
+  for(const [gid,title,ic,ids] of NAVGROUPS){
+    const has=ids.includes(cur); if(has&&state.navAuto!==cur){ navOpen.add(gid); }
+    const open=navOpen.has(gid);
+    const g=h('div.navg'+(open?'.open':'')+(has?'.act':''));
+    const head=h('button.navh',{type:'button','aria-expanded':open?'true':'false',onclick:()=>{ if(navOpen.has(gid)) navOpen.delete(gid); else navOpen.add(gid); navSave(); g.classList.toggle('open',navOpen.has(gid)); head.setAttribute('aria-expanded',navOpen.has(gid)?'true':'false'); }},
+      h('span.gi',null,icon(ic)),h('span.gt',null,title),h('span.cnt',null,String(ids.length)),icon('chevron'));
+    head.lastChild.classList.add('chv');
+    g.append(head,h('div.navb',null,h('div',null,...ids.map((id,i)=>mkItem(id,i)))));
+    items.push(g);
   }
+  state.navAuto=cur;
+  NAVLAST.forEach(id=>items.push(mkItem(id)));
   items.push(h('div.card-adapter',null,h('span.dot'+(state.up?'.up':'')),state.adapter||'กำลังตรวจการ์ดเครือข่าย…',
     (state.wd.on||state.mon.on||state.rulesOn)&&h('div',{style:'margin-top:6px;color:var(--ok)'},'ทำงานเบื้องหลัง: '+[state.wd.on&&'ต่อ Wi-Fi',state.mon.on&&'บันทึกเน็ต',state.rulesOn&&'โปรไฟล์โปรแกรม'].filter(Boolean).join(' · '))));
   document.getElementById('nav').replaceChildren(...items);
