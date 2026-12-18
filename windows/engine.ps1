@@ -1350,6 +1350,52 @@ function Run-DiagAll {
     Emit 'DGEND' @()
 }
 
+function Bb-Ping([int]$sec, [string]$tag) {
+    $end = [DateTime]::UtcNow.AddSeconds($sec); $ms = New-Object System.Collections.Generic.List[double]; $lost = 0; $n = 0
+    $pg = New-Object Net.NetworkInformation.Ping
+    while ([DateTime]::UtcNow -lt $end) {
+        $n++
+        try { $r = $pg.Send('1.1.1.1', 1000); if ($r.Status -eq 'Success') { $ms.Add([double]$r.RoundtripTime) } else { $lost++ } } catch { $lost++ }
+        Start-Sleep -Milliseconds 200
+    }
+    $pg.Dispose()
+    $avg = -1; $mx = -1; if ($ms.Count) { $avg = [Math]::Round(($ms | Measure-Object -Average).Average, 0); $mx = [Math]::Round(($ms | Measure-Object -Maximum).Maximum, 0) }
+    return @{ avg = $avg; max = $mx; loss = [Math]::Round(100.0 * $lost / [Math]::Max(1, $n), 0) }
+}
+function Run-Bloat {
+    $sec = 8
+    Emit 'BBP' @('1', 'กำลังวัดปิงตอนเน็ตว่าง…')
+    $idle = Bb-Ping 5 'idle'
+    if ($idle.avg -lt 0) { Emit 'BBP' @('x', 'ออกอินเทอร์เน็ตไม่ได้ ทดสอบไม่ได้'); Emit 'BBRES' @('-1', '-1', '-1', '-1', '-1', '-1'); return }
+    $dl = {
+        param($sec)
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $end = [DateTime]::UtcNow.AddSeconds($sec); $buf = New-Object byte[] 65536
+        while ([DateTime]::UtcNow -lt $end) {
+            try { $r = [Net.WebRequest]::Create('https://speed.cloudflare.com/__down?bytes=50000000'); $r.Timeout = 5000; $st = $r.GetResponse().GetResponseStream()
+                  while ([DateTime]::UtcNow -lt $end -and $st.Read($buf, 0, $buf.Length) -gt 0) { }; $st.Close() } catch { Start-Sleep -Milliseconds 300 }
+        }
+    }
+    $ul = {
+        param($sec)
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $end = [DateTime]::UtcNow.AddSeconds($sec); $data = New-Object byte[] 1048576
+        while ([DateTime]::UtcNow -lt $end) {
+            try { $r = [Net.WebRequest]::Create('https://speed.cloudflare.com/__up'); $r.Method = 'POST'; $r.Timeout = 8000; $r.ContentLength = $data.Length
+                  $os = $r.GetRequestStream(); $os.Write($data, 0, $data.Length); $os.Close(); $r.GetResponse().Close() } catch { Start-Sleep -Milliseconds 300 }
+        }
+    }
+    $res = @{}
+    foreach ($ph in @(@('2', 'กำลังวัดปิงตอนดาวน์โหลดเต็มท่อ…', $dl, 'd'), @('3', 'กำลังวัดปิงตอนอัปโหลดเต็มท่อ…', $ul, 'u'))) {
+        Emit 'BBP' @($ph[0], $ph[1])
+        $jobs = @(); for ($i = 0; $i -lt 3; $i++) { $jobs += Start-Job -ScriptBlock $ph[2] -ArgumentList ($sec + 2) }
+        Start-Sleep -Milliseconds 2000
+        $res[$ph[3]] = Bb-Ping $sec $ph[3]
+        $jobs | Stop-Job -ErrorAction SilentlyContinue; $jobs | Remove-Job -Force -ErrorAction SilentlyContinue
+        Start-Sleep -Milliseconds 1200
+    }
+    Emit 'BBRES' @($idle.avg, $res.d.avg, $res.d.max, $res.d.loss, $res.u.avg, $res.u.max, $res.u.loss)
+}
 function Run-Preflight {
     try {
         $os = Get-CimInstance Win32_OperatingSystem -ErrorAction Stop
@@ -3369,6 +3415,7 @@ try {
         'tool_install' { Tool-Install $a1 }
         'preflight' { Run-Preflight }
         'diag_all' { Run-DiagAll }
+        'bloat_run' { Run-Bloat }
         'adb_install' { Adb-Install }
         'fastcli_install' { Tool-Install 'fastcli' }
         'speed_test' { Speed-Test $a1 $a2 }

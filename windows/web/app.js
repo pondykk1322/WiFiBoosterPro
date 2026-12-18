@@ -11,6 +11,7 @@ const state = {
   drivers:[], drvFilter:'', profiles:[], wlan:null, rec:null, ipInput:'',
   chkMode:'balanced', steps:[], last:null, res:null,
   vpn:{env:null,ping:{},geo:{},cf:'',sort:'name',profiles:[],st:'idle',ip:'',msg:'',pub:'',name:'',tab:'mine',want:'',retry:0,tried:new Set(),cands:[],ks:{st:'off',msg:''},leak:null,fastBusy:false,vg:{list:[],meta:null,cf:'',sort:'score',loading:false,fresh:false,added:new Set()}}, link:{mode:'auto',kind:'wifi',name:''}, ladp:{}, upd:null, pre:[], preFresh:false, updl:null,
+  bb:{run:false,res:null,msg:'',worst:'',verdict:''},
   spd:{st:'idle',phase:'',now:0,pc:0,down:null,up:null,ping:null,jit:null,loaded:null,grade:'',how:'',prov:store.get('spd.prov','cf'),unavail:'',server:'',mode:store.get('spd.mode','normal'),hist:[],err:''},
   dev:{list:[],meta:null,scanning:false,fresh:false,err:'',vend:false},
   wd:{on:false, state:'off', msg:'ปิดอยู่', interval:store.get('wd.iv','10')},
@@ -30,6 +31,7 @@ const PAGES = [
   ['ipv4','hash','IPv4','ตรวจละเอียดก่อนตั้ง IP ทุกครั้ง'],
   ['traffic','pulse','คุมเน็ตรายโปรแกรม','ดูว่าโปรแกรมไหนใช้เน็ตอยู่ ปรับความสำคัญ จำกัดอัปโหลด บล็อก และตั้งโควตาข้อมูล'],
   ['speed','gauge','ความเร็วเน็ต','วัดดาวน์โหลด อัปโหลด ปิง และดูว่าเน็ตหน่วงตอนมีคนโหลดหนักไหม'],
+  ['bloat','pulse','Bufferbloat','วัดว่าปิงพุ่งแค่ไหนตอนเน็ตถูกใช้เต็มท่อทั้งดาวน์โหลดและอัปโหลด บอกสาเหตุและวิธีแก้'],
   ['devices','users','อุปกรณ์ในเครือข่าย','ดูว่ามีเครื่องไหนต่อ Wi-Fi/LAN เดียวกันอยู่บ้าง และเตือนเมื่อมีเครื่องใหม่'],
   ['health','check','ตรวจระบบ','เช็กว่าเครื่องพร้อมใช้โปรแกรมไหม พร้อมสร้างไฟล์รายงานปัญหาให้ส่งต่อได้'],
   ['diag','pulse','วินิจฉัย','หาสาเหตุที่เน็ตช้า สแกนช่องสัญญาณและดูคำแนะนำ'],
@@ -39,8 +41,8 @@ const PAGES = [
   ['tools','tool','เครื่องมือ','สำรอง คืนค่า และเครื่องมือของ Windows'],
   ['settings','gear','ตั้งค่า','ธีม การทำงานเบื้องหลัง และข้อมูลโปรแกรม']
 ];
-const NAVGROUPS = [['network','เครือข่าย','globe',['dns','vpn','ipv4','profiles','lan','devices']],['tune','ปรับแต่ง','sliders',['tweaks','driver','rules']],['check','ตรวจสอบ','gauge',['health','diag','speed','quality','traffic']],['sys','เครื่องมือ','tool',['phone','tools']]];
-const APPVER=(window.__prefs&&window.__prefs.ver)||'5.2.0';
+const NAVGROUPS = [['network','เครือข่าย','globe',['dns','vpn','ipv4','profiles','lan','devices']],['tune','ปรับแต่ง','sliders',['tweaks','driver','rules']],['check','ตรวจสอบ','gauge',['health','diag','speed','bloat','quality','traffic']],['sys','เครื่องมือ','tool',['phone','tools']]];
+const APPVER=(window.__prefs&&window.__prefs.ver)||'5.3.0';
 const NAVTOP=['quick'], NAVLAST=['settings'];
 let navOpen=(()=>{ try{ return new Set(JSON.parse(localStorage.getItem('wb_nav')||'null')||['network']); }catch(e){ return new Set(['network']); } })();
 function navSave(){ try{ localStorage.setItem('wb_nav',JSON.stringify([...navOpen])); }catch(e){} }
@@ -82,8 +84,8 @@ const ALL = [...QUICK,...RECOVER,...DNS,...DNSTOOLS,...DIAG,...BACKUP,...WINTOOL
   ['tw_apply','sliders','ใช้การปรับแต่ง'],['tw_revert','undo','ยกเลิกการปรับแต่ง'],['drv_set','chip','ตั้งค่าการ์ด'],['drv_rec','chip','ตั้งค่าการ์ดตามที่แนะนำ'],['drv_reset','undo','คืนค่าการ์ด']];
 ALL.push(['diag_all','pulse','วินิจฉัยเครือข่าย'],['adb_install','download','ติดตั้ง adb'],['fastcli_install','download','ติดตั้ง fast-cli'],['nt_kill','x','ปิดโปรแกรม'],['nt_rule_set','shield','บันทึกกฎทราฟฟิก'],['nt_rules_clear','trash','ลบกฎทราฟฟิก'],['tool_install','download','ติดตั้งเครื่องมือวัดความเร็ว'],['tool_check','search','ตรวจเครื่องมือวัดความเร็ว'],['lan_info','plug','ตรวจสาย LAN'],['upd_install','download','ดาวน์โหลดอัปเดต'],['speed_test','gauge','วัดความเร็วเน็ต'],['dev_scan','users','สแกนเครือข่าย']);
 const nameOf = a => (ALL.find(x=>x[0]===a)||[0,0,'งาน'])[2];
-const NOOVERLAY = ['diag_all','nt_kill','gm_hist','gm_hist_clear','nt_rule_set','nt_rule_del','nt_quota_reset','nt_rules_clear','nt_rules_list','nt_select','tool_check','game_ping','speed_test','speed_hist','dev_scan','dev_vendor','dev_name','dev_list'];
-const SILENT = ['diag_all','nt_kill','gm_hist','gm_hist_clear','nt_rule_set','nt_rule_del','nt_quota_reset','nt_rules_clear','nt_rules_list','nt_select','tool_check','tool_install','vpn_guifix','speed_test','dev_scan','dev_vendor','upd_install','speed_hist','dev_list','dev_name','vg_fetch','vg_add','ks_off','ks_status','ks_recover','vpn_dnsleak','vpn_geo','vpn_ping','vpn_env','vpn_list','vpn_del','link_get','link_set','upd_check','preflight','rules_load','rules_save','rules_pref','hist_load','mon_pref','info','tweaks','tw_status','checks','caps','drv_load','prof_load','wd_pref','game_list','phone_status','ip_precheck'];
+const NOOVERLAY = ['bloat_run','diag_all','nt_kill','gm_hist','gm_hist_clear','nt_rule_set','nt_rule_del','nt_quota_reset','nt_rules_clear','nt_rules_list','nt_select','tool_check','game_ping','speed_test','speed_hist','dev_scan','dev_vendor','dev_name','dev_list'];
+const SILENT = ['bloat_run','diag_all','nt_kill','gm_hist','gm_hist_clear','nt_rule_set','nt_rule_del','nt_quota_reset','nt_rules_clear','nt_rules_list','nt_select','tool_check','tool_install','vpn_guifix','speed_test','dev_scan','dev_vendor','upd_install','speed_hist','dev_list','dev_name','vg_fetch','vg_add','ks_off','ks_status','ks_recover','vpn_dnsleak','vpn_geo','vpn_ping','vpn_env','vpn_list','vpn_del','link_get','link_set','upd_check','preflight','rules_load','rules_save','rules_pref','hist_load','mon_pref','info','tweaks','tw_status','checks','caps','drv_load','prof_load','wd_pref','game_list','phone_status','ip_precheck'];
 const SHOW_RESULT = ['quick','balanced','game','stable','save','allsafe','restartwifi','tw_apply','tw_revert','drv_set','drv_rec','drv_reset','revertall','dns_doh','ip_static','ip_auto','ip_all','phone_install','phone_grant','phone_all','phone_launch','phone_status','ip_precheck','lan_info'];
 
 /* ---------- เช็คว่าทำสิ่งนั้นได้ในเครื่องนี้ไหม (null = ได้) ---------- */
@@ -1296,6 +1298,7 @@ const VIEWS = {
     return [hero,L.length?h('div.dgc',null,h('h2',null,'ผลการตรวจ ('+L.length+' รายการ)'),...chkList(L,'dgPage',again)):null,h('div.dgc',{style:'margin-top:18px'},more)];
   },
   speed(){ return speedView(); },
+  bloat(){ return bloatView(); },
   devices(){ return devicesView(); },
   health(){
     const L=state.pre, bad=L.filter(x=>x.st==='bad').length, warn=L.filter(x=>x.st==='warn').length;
@@ -1379,6 +1382,29 @@ function chkFixAll(L,again){
     todo.forEach((a,i)=>setTimeout(()=>run(a),i*6000)); setTimeout(again,todo.length*6000+3000);
   },'primary','bolt');
 }
+/* ---------- v5.3: Bufferbloat ---------- */
+function bbGrade(inc){ return inc<30?'A':inc<60?'B':inc<150?'C':inc<300?'D':'F'; }
+function bloatView(){
+  const B=state.bb, busy=B.run;
+  const hero=h('div.hero.dgc',null,radar(busy?'wifi':'pulse'),h('div.grow',null,
+    h('h1',null,busy?'กำลังทดสอบ…':B.res?'ผลทดสอบ Bufferbloat: เกรด '+B.worst:'ทดสอบ Bufferbloat'),
+    h('p.sub',null,busy?(B.msg||'กรุณารอ ประมาณ 25 วินาที และอย่าเปิดโปรแกรมที่ใช้เน็ตอยู่'):B.res?B.verdict:'วัดว่าปิงพุ่งขึ้นเท่าไรเมื่อเน็ตถูกใช้เต็มท่อ (ดาวน์โหลดและอัปโหลด) ถ้าพุ่งมาก เกมจะกระตุกเวลามีคนโหลดไฟล์หรืออัปรูป ใช้เวลาประมาณ 25 วินาที'),
+    h('div.bar',{style:'margin-top:14px'},btn(busy?'กำลังทดสอบ…':B.res?'ทดสอบใหม่':'เริ่มทดสอบ',()=>{ if(busy) return; B.run=true; B.res=null; B.msg=''; render(); run('bloat_run'); },'primary','pulse'))));
+  const out=[hero];
+  if(B.res){
+    const r=B.res, row=(t,v,g)=>h('div.row',null,h('span.grow',null,h('b',null,t),h('small',null,v)),h('span.badge.'+(g<='B'?'ok':g==='C'?'warn':'bad'),null,'เกรด '+g));
+    out.push(h('div.dgc',null,h('h2',null,'รายละเอียด'),h('div.list',null,
+      h('div.row',null,h('span.grow',null,h('b',null,'ปิงตอนเน็ตว่าง'),h('small',null,r.idle+' ms'))),
+      row('ตอนดาวน์โหลดเต็มท่อ','ปิงเฉลี่ย '+r.dl+' ms (สูงสุด '+r.dlMax+' ms, หาย '+r.dlLoss+'%) · เพิ่มขึ้น '+r.dInc+' ms',bbGrade(r.dInc)),
+      row('ตอนอัปโหลดเต็มท่อ','ปิงเฉลี่ย '+r.ul+' ms (สูงสุด '+r.ulMax+' ms, หาย '+r.ulLoss+'%) · เพิ่มขึ้น '+r.uInc+' ms',bbGrade(r.uInc))),
+      B.worst>'B'?h('div.list',{style:'margin-top:14px'},h('div.row.chk.warn',null,h('span.grow',null,h('b',null,'วิธีแก้'),
+        h('small',null,'1) ที่เราท์เตอร์: เปิด QoS / Smart Queue (SQM, fq_codel หรือ CAKE) แล้วตั้งความเร็วรวมต่ำกว่าที่ได้จริงประมาณ 10%'),
+        h('small',null,'2) หาโปรแกรมที่โหลด/อัปโหลดอยู่ในเครื่อง แล้วจำกัดความเร็วในหน้า "คุมเน็ตรายโปรแกรม" (ตั้งเป็นลำดับต่ำ)'),
+        h('small',null,'3) ถ้าเราท์เตอร์ไม่มี QoS ให้ลดความเร็วโปรแกรมที่โหลดหนักลงเอง หรือใช้สาย LAN เล่นเกม')),
+        btn('ไปหน้าคุมเน็ต',()=>goPage('traffic'),'small primary','pulse'))):null));
+  }
+  return out;
+}
 function goPage(id){
   if(state.page==='traffic'&&id!=='traffic') ntLeave();
   if(id==='traffic'&&state.page!=='traffic') ntEnter();
@@ -1426,6 +1452,12 @@ function onLine(line){
   else if(type==='VPNPING'){ if(f[6]) state.vpn.geo[f[0]]={ip:f[1],cc:f[5],country:f[6]}; state.vpn.ping[f[0]]={ip:f[1],ms:+f[2],loss:+f[3],how:f[4],cc:f[5],country:f[6]}; if(state.page==='vpn'&&!state.vpn.pingTimer){ state.vpn.pingTimer=setTimeout(()=>{state.vpn.pingTimer=0; if(state.page==='vpn') render();},250); } }
   else if(type==='VPNP'){ if(state.vpnFresh){ state.vpn.profiles=[]; state.vpnFresh=false; } state.vpn.profiles.push({name:f[0],auth:f[1]==='1',remote:f[2],blocked:f[3]?f[3].split(','):[],ext:f[4]?f[4].split(','):[]}); }
   else if(type==='VPN'){ const v=state.vpn; v.st=f[0]; v.msg=f[2]||''; if(f[0]==='connected'){ v.ip=f[1]; v.pub=f[2]; v.msg=''; v.t0=Date.now(); } if(f[0]==='connected'){ v.retry=0; v.tried=new Set(); } if(f[0]==='ended'||f[0]==='autherr'){ v.pub=''; v.ip=''; } renderNav(); if(state.page==='vpn') render(); if(f[0]==='ended'||f[0]==='error') vpnAutoRetry(); }
+  else if(type==='BBP'){ state.bb.msg=f[1]; if(f[0]==='x'){ state.bb.run=false; } if(state.page==='bloat') render(); }
+  else if(type==='BBRES'){ const b=state.bb, v=f.map(Number); b.run=false;
+    if(v[0]>=0){ const r={idle:v[0],dl:v[1],dlMax:v[2],dlLoss:v[3],ul:v[4],ulMax:v[5],ulLoss:v[6]}; r.dl=r.dl<0?2000:r.dl; r.ul=r.ul<0?2000:r.ul; r.dInc=Math.max(0,r.dl-r.idle); r.uInc=Math.max(0,r.ul-r.idle);
+      const g1=bbGrade(r.dInc), g2=bbGrade(r.uInc); b.worst=g1>g2?g1:g2; b.res=r;
+      b.verdict=b.worst<='B'?'ดีมาก ปิงแทบไม่เปลี่ยนตอนเน็ตเต็มท่อ เกมจะไม่กระตุกเวลามีคนโหลดไฟล์':'ปิงพุ่งขึ้น '+Math.max(r.dInc,r.uInc)+' ms ตอนเน็ตเต็มท่อ ('+(r.uInc>r.dInc?'ตอนอัปโหลดแย่สุด':'ตอนดาวน์โหลดแย่สุด')+') นี่คือสาเหตุที่เกมกระตุกเวลามีคนโหลดหนัก'; }
+    if(state.page==='bloat') render(); }
   else if(type==='DG'){ if(state.dgFresh){ state.dg=[]; state.dgFresh=false; } state.dg.push({key:f[0],grp:f[1],st:f[2],title:f[3],detail:f[4],act:f[5],label:f[6]}); }
   else if(type==='DGEND'){ state.dgBusy=false; if(state.page==='diag') render(); }
   else if(type==='PRE'){ if(state.preFresh){ state.pre=[]; state.preFresh=false; } state.pre.push({key:f[0],st:f[1],title:f[2],detail:f[3],fix:f[4],act:f[5]}); if(state.page==='health'&&!state.preTimer){ state.preTimer=setTimeout(()=>{state.preTimer=0; if(state.page==='health') render();},200); } }

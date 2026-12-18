@@ -19,7 +19,7 @@ function load(){
   if(state.tab==='boost'||state.tab==='settings') call('caps');
   if(state.tab==='check'&&state.seg==='usage') call('usage',state.range);
   if(state.tab==='block'){ call('state'); if(!state.apps) call('apps'); }
-  if(state.tab==='check'&&state.seg==='signal') call('net');
+  if(state.tab==='check'&&(state.seg==='signal'||state.seg==='diag')) call('net');
   if(state.tab==='check'&&state.seg==='channels') call('scanResults');
   if(state.tab==='extras') call('extras');
 }
@@ -132,9 +132,9 @@ const VIEWS={
       list];
   },
   check(){
-    const seg=h('div.seg',null,[['signal','สัญญาณ'],['channels','ช่อง'],['test','ทดสอบ'],['usage','ข้อมูล']].map(s=>h('button'+(state.seg===s[0]?'.on':''),{onclick:()=>{
+    const seg=h('div.seg.five',null,[['signal','สัญญาณ'],['diag','วินิจฉัย'],['channels','ช่อง'],['test','ทดสอบ'],['usage','ข้อมูล']].map(s=>h('button'+(state.seg===s[0]?'.on':''),{onclick:()=>{
       if(state.live){state.live=false;call('liveStop')} state.seg=s[0];render(true);load();}},s[1])));
-    return [head('ตรวจสอบเครือข่าย'),seg,({signal,channels,test,usage})[state.seg]()];
+    return [head('ตรวจสอบเครือข่าย'),seg,({signal,diag:diagv,channels,test,usage})[state.seg]()];
   },
   extras(){
     return [head('แอปเสริม','แอปเครือข่ายที่แนะนำ ไม่จำเป็นต้องติดตั้งทุกตัว'),
@@ -211,6 +211,45 @@ function channels(){
     h('div.list',null,s.items.map(i=>{const bar=h('i');bar.style.width=Math.max(4,Math.min(100,2*(i.level+100)))+'%';
       return h('div.row',null,h('span.grow',null,h('b',null,i.ssid),h('small',null,i.band+' ช่อง '+i.channel),h('div.meter',null,bar)),h('span.badge',null,i.level+' dBm'))}))];
 }
+/* ---------- v3.7: วินิจฉัย + Bufferbloat ---------- */
+function findings(){
+  const n=state.net, d=state.dg, L=[];
+  if(!n||!n.connected) L.push({st:'bad',t:'ยังไม่ได้เชื่อมต่อ Wi-Fi',d:'ต่อ Wi-Fi ก่อนแล้ววินิจฉัยอีกครั้ง',fix:['เปิดตั้งค่า Wi-Fi',()=>call('open','wifi')]});
+  else if(n.rssi<=-80) L.push({st:'bad',t:'สัญญาณอ่อนมาก ('+n.rssi+' dBm)',d:'ขยับเข้าใกล้เราท์เตอร์ หรือวัดสดเพื่อหาจุดที่สัญญาณดี',fix:['วัดสดหาจุดสัญญาณดี',()=>{state.seg='signal';state.live=true;state.samples=[n.rssi];call('liveStart');render(true);}]});
+  else if(n.rssi<=-70) L.push({st:'warn',t:'สัญญาณปานกลาง ('+n.rssi+' dBm)',d:'อาจทำให้ปิงสูงและหลุดง่าย ลองย้ายช่องที่โล่งกว่า',fix:['ดูช่องที่โล่งสุด',()=>{state.seg='channels';render(true);load();}]});
+  else L.push({st:'ok',t:'สัญญาณดี ('+n.rssi+' dBm)',d:(n.band||'')+' ช่อง '+(n.channel||'-')});
+  if(d){
+    if(d.gwAvg!==undefined){
+      if(d.gwLoss>=50||d.gwAvg<0) L.push({st:'bad',t:'ติดต่อเราท์เตอร์ไม่ค่อยได้',d:'แพ็กเก็ตหาย '+d.gwLoss+'% ปัญหาอยู่ที่สัญญาณ Wi-Fi ระหว่างมือถือกับเราท์เตอร์',fix:['ดูช่องที่โล่งสุด',()=>{state.seg='channels';render(true);load();}]});
+      else if(d.gwLoss>0||d.gwAvg>30) L.push({st:'warn',t:'ปิงถึงเราท์เตอร์ไม่นิ่ง ('+Math.round(d.gwAvg)+' ms, หาย '+d.gwLoss+'%)',d:'ปกติควรต่ำกว่า 10 ms มักเกิดจากสัญญาณรบกวนหรือช่องแออัด',fix:['ดูช่องที่โล่งสุด',()=>{state.seg='channels';render(true);load();}]});
+      else L.push({st:'ok',t:'ถึงเราท์เตอร์ได้ดี ('+Math.round(d.gwAvg)+' ms)',d:''});
+    }
+    if(d.netAvg<0) L.push({st:'bad',t:'ออกอินเทอร์เน็ตไม่ได้',d:'ลองปิดเปิด Wi-Fi หรือรีสตาร์ทเราท์เตอร์',fix:['เปิดตั้งค่า Wi-Fi',()=>call('open','wifi')]});
+    else if(d.netLoss>=25||d.netAvg>80) L.push({st:'warn',t:'ปิงไปอินเทอร์เน็ตสูง ('+Math.round(d.netAvg)+' ms, หาย '+d.netLoss+'%)',d:'ถ้าถึงเราท์เตอร์ปกติ ปัญหามักอยู่ที่ผู้ให้บริการเน็ต หรือมีคนในบ้านโหลดหนัก',fix:['ใช้ DNS ที่เร็วสุด',()=>call('fastest')]});
+    else L.push({st:'ok',t:'ออกอินเทอร์เน็ตได้ ('+Math.round(d.netAvg)+' ms)',d:''});
+    if(d.dnsMs<0) L.push({st:'bad',t:'แปลงชื่อเว็บไม่ได้',d:'DNS ของเครือข่ายไม่ตอบ',fix:['ใช้ DNS ที่เร็วสุด',()=>call('fastest')]});
+    else if(d.dnsMs>250) L.push({st:'warn',t:'DNS ตอบช้า ('+d.dnsMs+' ms)',d:'เว็บจะเริ่มโหลดช้า เปลี่ยนไปใช้ DNS ที่เร็วกว่าได้',fix:['ใช้ DNS ที่เร็วสุด',()=>call('fastest')]});
+    else L.push({st:'ok',t:'DNS ตอบเร็ว ('+d.dnsMs+' ms)',d:''});
+  }
+  const b=state.bb;
+  if(b){ const bad=b.grade==='D'||b.grade==='F';
+    if(b.grade==='A'||b.grade==='B') L.push({st:'ok',t:'Bufferbloat เกรด '+b.grade,d:'ปิงเพิ่ม '+Math.round(b.inc)+' ms ตอนโหลดเต็มท่อ ถือว่าดี'});
+    else L.push({st:bad?'bad':'warn',t:'Bufferbloat เกรด '+b.grade+' (ปิงเพิ่ม '+Math.round(b.inc)+' ms ตอนโหลดเต็มท่อ)',d:'ตอนมีคนโหลดไฟล์/ดูวิดีโอ ปิงเกมจะพุ่ง แก้ที่เราท์เตอร์: เปิด QoS/Smart Queue (SQM) หรือจำกัดความเร็วรวมให้ต่ำกว่าที่ได้จริงประมาณ 10%'});
+  }
+  return L;
+}
+function diagv(){
+  const L=findings(), bad=L.filter(x=>x.st==='bad').length, warn=L.filter(x=>x.st==='warn').length, busy=state.testing;
+  const title=busy?'กำลังวินิจฉัย…':!state.dg?'ตรวจปัญหาเครือข่ายอัตโนมัติ':bad?'พบปัญหา: '+bad:warn?'ใช้งานได้ แต่มี '+warn+' เรื่องที่ควรปรับ':'เครือข่ายปกติดี';
+  const sub=busy?'ตรวจสัญญาณ ปิง และ DNS ใช้เวลาไม่กี่วินาที':!state.dg?'กดวินิจฉัย แอปจะบอกว่าอะไรผิดและมีปุ่มแก้ให้':'กดปุ่มแก้ในแต่ละรายการได้เลย';
+  const cards=L.sort((a,b)=>({bad:0,warn:1,ok:2}[a.st]-{bad:0,warn:1,ok:2}[b.st])).map(x=>h('div.row.chk.'+x.st,null,h('span.ico',null,icon(x.st==='ok'?'check':x.st==='bad'?'x':'info')),
+    h('span.grow',null,h('b',null,x.t),x.d?h('small',null,x.d):null),x.fix?btn(x.fix[0],x.fix[1],'small primary'):null));
+  return [h('div.hero',null,h('div.grow',null,h('h1',null,title),h('p.sub',null,sub),
+    h('div.bar',{style:'margin-top:12px'},btn(busy?'กำลังตรวจ…':'วินิจฉัยตอนนี้',()=>{ if(state.testing) return toast('กำลังทดสอบอยู่'); state.testing=true; state.dg=null; call('diag'); render(); },'primary','pulse'),
+      btn('ทดสอบ Bufferbloat',()=>{ if(state.testing) return toast('กำลังทดสอบอยู่'); state.testing=true; state.result=''; call('bloat'); render(); },'','gauge')))),
+    cards.length?h('div.list',{style:'margin-top:14px'},...cards):null,
+    h('p.sub',{style:'margin-top:12px'},'Bufferbloat คือปิงที่พุ่งตอนเน็ตถูกใช้เต็มท่อ ทำให้เกมกระตุกทั้งที่ความเร็วสูง')];
+}
 function test(){
   const start=k=>{ if(state.testing) return toast('กำลังทดสอบอยู่'); state.testing=true; state.result=''; call(k); render(); };
   return [h('div.list',null,row('gauge','ทดสอบ Ping','เราท์เตอร์ Cloudflare และ Google',()=>start('ping')),row('download','ทดสอบความเร็ว','ดาวน์โหลดประมาณ 10 MB',()=>start('speed')),row('globe','เทียบความเร็ว DNS','หาเจ้าที่ตอบเร็วสุด',()=>start('dnsbench'))),
@@ -242,8 +281,10 @@ const WB={back(){
   else if(m.t==='caps'){ state.caps=d; if(here('boost')||here('settings')) render(); }
   else if(m.t==='usage'){ state.usage=d; if(here('check')&&state.seg==='usage') render(); }
   else if(m.t==='extras'){ state.extras=d; if(here('extras')) render(); }
+  else if(m.t==='diag'){ state.dg=d; if(here('check')&&state.seg==='diag') render(); }
+  else if(m.t==='bloat'){ state.bb=d; if(here('check')&&state.seg==='diag') render(); }
   else if(m.t==='line'){ state.result+=(state.result?'\n':'')+d; if(here('check')&&state.seg==='test') render(); }
-  else if(m.t==='testDone'){ state.testing=false; if(here('check')&&state.seg==='test') render(); }
+  else if(m.t==='testDone'){ state.testing=false; if(here('check')&&(state.seg==='test'||state.seg==='diag')) render(); }
   else if(m.t==='found'){ state.finding=false; if(here('boost')) render(); }
   else if(m.t==='upd'){ state.upd=d; if(here('settings')) render(); if(d.newer&&!state.updAsked&&!state.updBusy){ state.updAsked=true; askUpdate(); } }
   else if(m.t==='updp'){ state.updp=d; paintUpd(); }

@@ -159,7 +159,7 @@ public class MainActivity extends Activity {
         else if (cmd.equals("liveStop")) live++;
         else if (cmd.equals("scanResults")) send("scan", scanResults());
         else if (cmd.equals("scan")) rescan();
-        else if (cmd.equals("ping") || cmd.equals("speed") || cmd.equals("dnsbench")) test(cmd);
+        else if (cmd.equals("ping") || cmd.equals("speed") || cmd.equals("dnsbench") || cmd.equals("diag") || cmd.equals("bloat")) test(cmd);
         else if (cmd.equals("extras")) sendExtras();
         else if (cmd.equals("extra")) openExtra(EXTRAS[((Number) arg).intValue()]);
         else if (cmd.equals("caps")) sendCaps();
@@ -446,6 +446,8 @@ public class MainActivity extends Activity {
             public void run() throws Exception {
                 if (kind.equals("ping")) ping();
                 else if (kind.equals("speed")) speed();
+                else if (kind.equals("diag")) diagRun();
+                else if (kind.equals("bloat")) bloat();
                 else dnsBench();
             }
         };
@@ -477,6 +479,69 @@ public class MainActivity extends Activity {
             output(t[0] + " (" + t[1] + ")\n   เฉลี่ย " + avg + ", หาย " + loss);
         }
         output("ถ้า ping เราท์เตอร์สูง = ปัญหาที่สัญญาณ Wi-Fi\nถ้าเราท์เตอร์ต่ำแต่ปลายทางสูง = ปัญหาที่ผู้ให้บริการ");
+    }
+    /** ปิง host จำนวน count ครั้ง คืนค่า {หาย%, เฉลี่ย ms, สูงสุด ms} (เฉลี่ย -1 = ไม่ตอบ) */
+    private double[] pingStats(String host, int count, String interval) throws Exception {
+        Process p = new ProcessBuilder("/system/bin/ping", "-c", String.valueOf(count), "-i", interval, "-W", "2", host).redirectErrorStream(true).start();
+        BufferedReader r = new BufferedReader(new InputStreamReader(p.getInputStream()));
+        String line;
+        double loss = 100, avg = -1, max = -1;
+        while ((line = r.readLine()) != null) {
+            if (line.contains("packet loss")) for (String part : line.split(",")) if (part.contains("packet loss")) { try { loss = Double.parseDouble(part.trim().split("%")[0]); } catch (Exception e) { } }
+            if ((line.startsWith("rtt") || line.startsWith("round-trip")) && line.contains("=")) {
+                String[] v = line.split("=")[1].trim().split(" ")[0].split("/");
+                try { avg = Double.parseDouble(v[1]); max = Double.parseDouble(v[2]); } catch (Exception e) { }
+            }
+        }
+        p.waitFor();
+        return new double[] { loss, avg, max };
+    }
+
+    /** วินิจฉัยด่วน: ปิงเราท์เตอร์/อินเทอร์เน็ต + เวลา DNS แล้วส่งผลให้หน้าจอสรุปปัญหา */
+    private void diagRun() throws Exception {
+        output("กำลังวินิจฉัย…");
+        LinkProperties lp = wifiLink();
+        String gw = lp == null ? null : gateway(lp);
+        JSONObject o = new JSONObject();
+        if (gw != null && !gw.equals("-")) { double[] g = pingStats(gw, 4, "0.3"); o.put("gwLoss", g[0]).put("gwAvg", g[1]); }
+        double[] n = pingStats("1.1.1.1", 4, "0.3");
+        o.put("netLoss", n[0]).put("netAvg", n[1]);
+        long dnsMs = -1;
+        if (lp != null && !lp.getDnsServers().isEmpty()) dnsMs = query(lp.getDnsServers().get(0).getHostAddress(), "google.com");
+        o.put("dnsMs", dnsMs);
+        send("diag", o);
+    }
+
+    /** ทดสอบ Bufferbloat: เทียบปิงตอนเน็ตว่างกับตอนโหลดข้อมูลเต็มท่อ */
+    private void bloat() throws Exception {
+        output("1/2 วัดปิงตอนเน็ตว่าง…");
+        double[] idle = pingStats("1.1.1.1", 8, "0.3");
+        if (idle[1] < 0) { output("ออกอินเทอร์เน็ตไม่ได้ ทดสอบไม่ได้"); return; }
+        output(String.format(Locale.US, "   ปิงตอนว่าง เฉลี่ย %.0f ms", idle[1]));
+        output("2/2 วัดปิงตอนโหลดข้อมูลเต็มท่อ (ประมาณ 8 วินาที) อย่าเพิ่งปิดแอป…");
+        final java.util.concurrent.atomic.AtomicBoolean stop = new java.util.concurrent.atomic.AtomicBoolean(false);
+        for (int i = 0; i < 3; i++) new Thread() {
+            @Override public void run() {
+                byte[] buf = new byte[65536];
+                while (!stop.get()) {
+                    HttpURLConnection c = null;
+                    try {
+                        c = (HttpURLConnection) new URL("https://speed.cloudflare.com/__down?bytes=100000000").openConnection();
+                        c.setConnectTimeout(5000); c.setReadTimeout(5000);
+                        InputStream in = c.getInputStream();
+                        while (!stop.get() && in.read(buf) > 0) { }
+                    } catch (Exception e) { try { Thread.sleep(300); } catch (InterruptedException ie) { } }
+                    finally { if (c != null) c.disconnect(); }
+                }
+            }
+        }.start();
+        double[] load;
+        try { Thread.sleep(1200); load = pingStats("1.1.1.1", 14, "0.5"); } finally { stop.set(true); }
+        if (load[1] < 0) { output("ตอนโหลดเต็มท่อปิงไม่ตอบเลย (เน็ตอิ่มมาก) ถือว่าแย่"); load = new double[] { 100, 2000, 2000 }; }
+        double inc = load[1] - idle[1];
+        String grade = inc < 30 ? "A" : inc < 60 ? "B" : inc < 150 ? "C" : inc < 300 ? "D" : "F";
+        output(String.format(Locale.US, "   ปิงตอนโหลด เฉลี่ย %.0f ms (สูงสุด %.0f ms, หาย %.0f%%)\nปิงเพิ่มขึ้น %.0f ms  เกรด %s", load[1], load[2], load[0], inc, grade));
+        send("bloat", new JSONObject().put("idle", idle[1]).put("load", load[1]).put("inc", inc).put("grade", grade));
     }
     private void speed() throws Exception {
         HttpURLConnection c = (HttpURLConnection) new URL("https://speed.cloudflare.com/__down?bytes=10000000").openConnection();

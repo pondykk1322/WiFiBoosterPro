@@ -63,3 +63,5 @@ nav button.on span{background:linear-gradient(160deg,#3d8bff55,#2fe3ee33);border
 main>#view>*{animation:enter .35s var(--ease) both}
 @media (prefers-reduced-motion:reduce){nav button.on span{animation:none}main>#view>*{animation:none}}
 .hero h1,.hero h2{margin-inline:auto}
+.row.chk.bad{border-left:3px solid #ff5470}.row.chk.warn{border-left:3px solid #ffb020}.row.chk small{display:block}
+.seg.five{grid-template-columns:repeat(5,1fr)}.seg.five button{font-size:.86em;padding:7px 0}
