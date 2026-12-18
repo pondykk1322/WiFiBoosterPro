@@ -112,7 +112,8 @@ function dropdown(opts,value,onchange,label){
   let cur=value, pop=null, act=-1;
   const el=h('button.dd',{type:'button','aria-label':label||'','aria-haspopup':'listbox','aria-expanded':'false'});
   const text=()=>{ const o=opts.find(x=>String(x[0])===String(cur)); return o?o[1]:String(cur); };
-  const paint=()=>el.replaceChildren(h('span',null,text()),icon('chevron'));
+  const ico=o=>o&&o.length>2?h('span.ddico',null,o[2]?h('img',{src:'data:image/png;base64,'+o[2],alt:''}):String(o[1]||'?').charAt(0).toUpperCase()):null;
+  const paint=()=>{ const o=opts.find(x=>String(x[0])===String(cur)); el.replaceChildren(...[ico(o),h('span.ddtx',null,text()),icon('chevron')].filter(Boolean)); };
   Object.defineProperty(el,'value',{get:()=>cur,set:v=>{cur=v;paint();}});
   const close=()=>{
     if(!pop) return; const p=pop; pop=null; p.classList.remove('in'); setTimeout(()=>p.remove(),170);
@@ -130,7 +131,7 @@ function dropdown(opts,value,onchange,label){
   const open=()=>{
     document.querySelectorAll('.ddpop').forEach(x=>x.remove());
     act=Math.max(0,opts.findIndex(x=>String(x[0])===String(cur)));
-    pop=h('div.ddpop',{role:'listbox'},opts.map((o,i)=>h('button.ddopt'+(String(o[0])===String(cur)?'.on':''),{type:'button',role:'option',onclick:()=>pick(i)},h('span',null,o[1]),String(o[0])===String(cur)?icon('check'):null)));
+    pop=h('div.ddpop',{role:'listbox'},opts.map((o,i)=>h('button.ddopt'+(String(o[0])===String(cur)?'.on':''),{type:'button',role:'option',onclick:()=>pick(i)},ico(o),h('span.ddtx',null,o[1]),String(o[0])===String(cur)?icon('check'):null)));
     document.body.append(pop);
     const r=el.getBoundingClientRect(), w=Math.max(r.width,170);
     pop.style.minWidth=w+'px';

@@ -30,7 +30,7 @@ public class DnsTileService extends TileService {
                     ui.post(new Runnable() {
                         public void run() {
                             if (ok) { Dns.applyDirect(DnsTileService.this, i); paint(true); }
-                            else Toast.makeText(DnsTileService.this, "เครือข่ายนี้ต่อ DNS ส่วนตัวไม่ได้", Toast.LENGTH_LONG).show();
+                            else Toast.makeText(DnsTileService.this, "en".equals(Dns.prefs(DnsTileService.this).getString("lang", "")) ? "This network cannot use private DNS" : "เครือข่ายนี้ต่อ DNS ส่วนตัวไม่ได้", Toast.LENGTH_LONG).show();
                         }
                     });
                 }

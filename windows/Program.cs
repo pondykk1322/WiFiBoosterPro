@@ -16,7 +16,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: AssemblyTitle("WiFi Booster Pro")]
 [assembly: AssemblyProduct("WiFi Booster Pro")]
-[assembly: AssemblyVersion("5.0.1.0")]
+[assembly: AssemblyVersion("5.2.0.0")]
 
 namespace WiFiBooster
 {
@@ -284,6 +284,7 @@ namespace WiFiBooster
         {
             Dictionary<string, string> pd = ReadPrefs();
             if (Portable()) pd["portable"] = "1";
+            pd["ver"] = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version.ToString(3);
             string prefs = new JavaScriptSerializer().Serialize(pd).Replace("<", "\\u003c");
             return Resource("index.html")
                 .Replace("<link rel=\"stylesheet\" href=\"ui.css\">", "<script>window.__prefs=" + prefs + ";</script><style>" + Resource("ui.css") + "</style>")
@@ -396,6 +397,8 @@ namespace WiFiBooster
                 if (cmd == "mon_stop") { StopBg("mon"); return; }
                 if (cmd == "nt_start") { StartBg("nt", "nt_run", "1"); return; }
                 if (cmd == "nt_stop") { StopBg("nt"); return; }
+                if (cmd == "gm_start") { string gp = m.ContainsKey("a1") ? Convert.ToString(m["a1"]) : ""; if (Regex.IsMatch(gp, "^[0-9]{1,9}$")) { StopBg("gm"); StartBg("gm", "gm_run", null, gp); } return; }
+                if (cmd == "gm_stop") { StopBg("gm"); return; }
                 if (cmd == "balloon") { string bt = m.ContainsKey("title") ? (string)m["title"] : ""; string bx = m.ContainsKey("text") ? (string)m["text"] : ""; if (bt.Length > 60) bt = bt.Substring(0, 60); if (bx.Length > 200) bx = bx.Substring(0, 200); try { tray.ShowBalloonTip(6000, bt, bx, ToolTipIcon.Warning); } catch { } return; }
                 if (cmd != "run") return;
                 if (busy) { Send("line", "⚠ กำลังทำงานอื่นอยู่ รอให้เสร็จก่อน"); Post("rejected", "", false); return; }
@@ -723,6 +726,7 @@ namespace WiFiBooster
             StopBg("mon");
             StopBg("vpn");
             StopBg("nt");
+            StopBg("gm");
         }
 
         void Execute(string action, string a1, string a2)

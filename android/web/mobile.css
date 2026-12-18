@@ -44,3 +44,22 @@ header{margin-bottom:16px}
 .dstack{flex:1;width:100%;display:flex;flex-direction:column;justify-content:flex-end;border-radius:6px;overflow:hidden}
 .dstack i{display:block;width:100%;min-height:0}.dstack i.w{background:var(--cyan)}.dstack i.m{background:var(--blue)}
 .dcol small{font-size:9.5px;color:var(--muted);white-space:nowrap}
+
+/* ===== v3.6: ฟอนต์ โลโก้ ไอคอนนีออน เอฟเฟกต์ (ตรงกับฝั่งคอม) ===== */
+:root{--g1:#8db0ff;--g2:#2fe3ee;--sans:'WB Plex','Roboto','Noto Sans Thai',system-ui,sans-serif}
+:root[data-theme=light]{--g1:#3f6df0;--g2:#0f9fb3}
+body,button,select,input{font-family:var(--sans)}
+h1{background:var(--grad);-webkit-background-clip:text;background-clip:text;color:transparent;width:fit-content;letter-spacing:-.01em}
+nav{background:linear-gradient(180deg,var(--nav),color-mix(in srgb,var(--nav) 90%,#4c7dff))}
+nav button span{width:54px;height:32px;border:1px solid transparent;transition:background .25s var(--ease),border-color .25s,box-shadow .3s,transform .25s var(--ease)}
+nav button svg.i{stroke:url(#wbs);stroke-width:1.7;filter:drop-shadow(0 0 4px #3d8bffaa)}
+nav button:active span{transform:scale(.9)}
+nav button.on span{background:linear-gradient(160deg,#3d8bff55,#2fe3ee33);border-color:var(--cyan);box-shadow:0 0 16px #35d0e077;animation:navp 2.8s ease-in-out infinite}
+@keyframes navp{50%{box-shadow:0 0 22px #35d0e0aa}}
+.row,.tile,.btn,.seg button{transition:transform .18s var(--ease),box-shadow .2s,background .2s,border-color .2s}
+.row:active,.tile:active{transform:scale(.985)}.btn:active{transform:scale(.97)}
+.row svg.i,.tile svg.i,.stat svg.i{stroke:url(#wbs);filter:drop-shadow(0 0 3px #3d8bff88)}
+.btn.primary svg.i,.btn svg.i{stroke:currentColor;filter:none}
+main>#view>*{animation:enter .35s var(--ease) both}
+@media (prefers-reduced-motion:reduce){nav button.on span{animation:none}main>#view>*{animation:none}}
+.hero h1,.hero h2{margin-inline:auto}

@@ -14,7 +14,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("WiFi Booster Pro Setup")]
 [assembly: AssemblyProduct("WiFi Booster Pro")]
-[assembly: AssemblyVersion("5.0.1.0")]
+[assembly: AssemblyVersion("5.2.0.0")]
 
 namespace WiFiBoosterSetup
 {
@@ -145,6 +145,11 @@ namespace WiFiBoosterSetup
             }
             // ถ้าเปิดไฟล์ชื่อ Uninstall.exe (สำเนาในโฟลเดอร์ติดตั้ง) ให้เป็นโหมดถอนเสมอ
             if (string.Equals(Path.GetFileName(Application.ExecutablePath), "Uninstall.exe", StringComparison.OrdinalIgnoreCase)) un = true;
+            // ติดตั้งใหม่ (ไม่ใช่อัปเดต/ถอน): ให้เลือกภาษาก่อนเข้าหน้าติดตั้ง
+            if (!un && !update && page < 0)
+            {
+                using (LangForm lf = new LangForm()) { if (lf.ShowDialog() != DialogResult.OK) return; }
+            }
             Application.Run(un ? (Form)new UninstallForm(page) : new InstallForm(update, page));
         }
 
@@ -879,6 +884,23 @@ namespace WiFiBoosterSetup
         {
             if (installing) { e.Cancel = true; return; }
             base.OnFormClosing(e);
+        }
+    }
+
+    // หน้าเลือกภาษา แสดงก่อนหน้าติดตั้ง (เฉพาะติดตั้งใหม่)
+    class LangForm : Form
+    {
+        public LangForm()
+        {
+            Text = "WiFi Booster Pro"; FormBorderStyle = FormBorderStyle.FixedDialog; MaximizeBox = false; MinimizeBox = false;
+            StartPosition = FormStartPosition.CenterScreen; ClientSize = new Size(520, 300); BackColor = Color.White; Font = UI.F(10f, false);
+            Label t = new Label { Text = "เลือกภาษา  /  Choose your language", AutoSize = false, Location = new Point(30, 34), Size = new Size(460, 40), Font = UI.F(16f, true), ForeColor = UI.Blue, TextAlign = ContentAlignment.MiddleCenter };
+            Label sub = new Label { Text = "ภาษานี้ใช้กับตัวติดตั้งและตัวโปรแกรม เปลี่ยนภายหลังได้\nThis applies to the installer and the app. You can change it later.", AutoSize = false, Location = new Point(30, 80), Size = new Size(460, 44), ForeColor = UI.Muted, TextAlign = ContentAlignment.MiddleCenter };
+            RBtn th = new RBtn("ไทย", !L.En) { Size = new Size(200, 56), Location = new Point(50, 160) };
+            RBtn en = new RBtn("English", L.En) { Size = new Size(200, 56), Location = new Point(270, 160) };
+            th.Click += delegate { if (L.En) { L.En = false; L.Changed = true; } DialogResult = DialogResult.OK; Close(); };
+            en.Click += delegate { if (!L.En) { L.En = true; L.Changed = true; } DialogResult = DialogResult.OK; Close(); };
+            Controls.AddRange(new Control[] { t, sub, th, en });
         }
     }
 
