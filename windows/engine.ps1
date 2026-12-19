@@ -122,6 +122,16 @@ function Check-Update($ignored) {
         $r = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -Headers $hdr -TimeoutSec 15 -ErrorAction Stop
     } catch {
         $m = $_.Exception.Message
+        $code = 0
+        try { $code = [int]$_.Exception.Response.StatusCode } catch {}
+        if ($code -eq 403 -or $m -match '\(403\)') {
+            $reset = ''
+            try {
+                $rh = $_.Exception.Response.Headers['X-RateLimit-Reset']
+                if ($rh) { $when = ([datetimeoffset]::FromUnixTimeSeconds([int64]$rh)).ToLocalTime(); $reset = " (ลองใหม่ได้หลัง $($when.ToString('HH:mm')))" }
+            } catch {}
+            Emit 'UPD' @("$env:WB_VER", '', '', 0, "GitHub จำกัดจำนวนครั้งตรวจต่อชั่วโมงสำหรับเครื่อง/เน็ตนี้ (ยังไม่ได้ล็อกอิน){0} หรือเน็ตนี้ถูก GitHub บล็อกชั่วคราว ลองใหม่อีกสักพัก" -f $reset); return
+        }
         if ($m -match '404') {
             # ยังไม่มี Release: ลองดู tag แทน แล้วค่อยบอกสาเหตุ
             try {
@@ -2684,7 +2694,6 @@ function Send-Checks {
     Emit 'CHK' @('driver', $drv)
     $wd = Test-Path (Join-Path $global:DataRoot 'watchdog.on')
     Emit 'CHK' @('watchdog', [int]$wd)
-    Emit 'CHK' @('rules', [int](Test-Path (Join-Path $global:DataRoot 'rules.on')))
     Emit 'CHK' @('monitor', [int](Test-Path (Join-Path $global:DataRoot 'monitor.on')))
 }
 
@@ -2712,10 +2721,19 @@ function Get-GatewayOf($a) {
 }
 
 function Run-Watchdog($interval) {
-    $iv = 10
-    if ($interval -match '^\d+$') { $iv = [Math]::Min(120, [Math]::Max(5, [int]$interval)) }
-    Log "🛡 Watchdog เริ่มทำงาน (ตรวจทุก $iv วินาที)"
-    Wd 'start' "ตรวจทุก $iv วินาที"
+    # baseline = เพดานเวลาตรวจซ้ำตามปกติ (ตรวจสำรองเผื่อเน็ตหลุดแบบที่ Windows ไม่แจ้งเหตุการณ์ เช่น ต่อเราท์เตอร์ได้แต่ออกเน็ตไม่ได้)
+    # การตอบสนองหลักมาจากเหตุการณ์เปลี่ยนแปลงเครือข่ายของ Windows ทำให้ตรวจทันทีที่หลุด ไม่ต้องวนถี่ๆ ประหยัดแรม/ซีพียู
+    $iv = 30
+    if ($interval -match '^\d+$') { $iv = [Math]::Min(120, [Math]::Max(20, [int]$interval)) }
+    Log "🛡 Watchdog เริ่มทำงาน (ตอบสนองทันทีเมื่อเน็ตหลุด + ตรวจสำรองทุก $iv วินาที)"
+    Wd 'start' "ตอบสนองทันทีเมื่อหลุด (ตรวจสำรองทุก $iv วิ)"
+    $targetFile = Join-Path $global:DataRoot 'wifi-target.txt'
+    $wake = New-Object System.Threading.ManualResetEventSlim($false)
+    $onChange = { try { $wake.Set() } catch {} }
+    try {
+        [System.Net.NetworkInformation.NetworkChange]::add_NetworkAddressChanged($onChange)
+        [System.Net.NetworkInformation.NetworkChange]::add_NetworkAvailabilityChanged({ param($s, $e) try { $wake.Set() } catch {} })
+    } catch { Log "🛡 ไม่สามารถฟังเหตุการณ์เปลี่ยนแปลงเครือข่ายได้ จะใช้การตรวจตามรอบแทน: $($_.Exception.Message)" }
     $lastProfile = $null; $bad = 0; $level = 0; $prev = ''; $lastSp = 0
     while ($true) {
         $state = 'ok'; $msg = 'เชื่อมต่อปกติ'
@@ -2774,7 +2792,9 @@ function Run-Watchdog($interval) {
                     }
                 }
                 else {
-                    $prof = $lastProfile
+                    $prof = $null
+                    if (Test-Path -LiteralPath $targetFile) { try { $prof = (Get-Content -LiteralPath $targetFile -Raw -ErrorAction Stop).Trim() } catch {} }
+                    if (-not $prof) { $prof = $lastProfile }
                     if (-not $prof) { foreach ($l in (Get-Native 'netsh' @('wlan', 'show', 'profiles'))) { if ($l -match ':\s*(.+?)\s*$' -and $l -match 'Profile') { $prof = $Matches[1]; break } } }
                     if ($a.Status -ne 'Up' -and $level -ge 2) {
                         Wd 'fixing' 'เปิดการ์ด Wi-Fi ใหม่'; Log '🛡 รีสตาร์ทการ์ด Wi-Fi'
@@ -2796,7 +2816,9 @@ function Run-Watchdog($interval) {
                 if ($level -ge 6) { $level = 2 }
             } catch { Log "🛡 ซ่อมไม่สำเร็จ: $($_.Exception.Message)" }
         }
-        Start-Sleep -Seconds $iv
+        # นอนรอเฉยๆ จนกว่า Windows จะแจ้งว่าเครือข่ายเปลี่ยน (ตื่นทันที) หรือครบรอบตรวจสำรอง $iv วินาที
+        $wake.Reset()
+        $wake.Wait($iv * 1000) | Out-Null
     }
 }
 
@@ -3265,99 +3287,6 @@ function Load-History($hours) {
     Emit 'HSUM' @($rows.Count, $drop, $avgN, $p95, $maxN, $avgS, $rows[0][0], $rows[$rows.Count - 1][0])
 }
 
-# =====================================================================
-#  โปรไฟล์ตามโปรแกรม: เปิดโปรแกรมที่กำหนด -> ใช้โหมดนั้นอัตโนมัติ / ปิดโปรแกรม -> คืนค่าเฉพาะที่เราเปลี่ยนให้
-# =====================================================================
-$global:RulesFile = Join-Path $global:DataRoot 'rules.txt'
-$global:RulesActive = Join-Path $global:DataRoot 'rules.active'
-
-function Read-Rules {
-    $r = @()
-    try {
-        if (Test-Path $global:RulesFile) {
-            foreach ($l in [IO.File]::ReadAllLines($global:RulesFile)) {
-                if ($l -match '^([A-Za-z0-9._ -]{1,40})\|(balanced|game|stable|save)$') { $r += , @($Matches[1], $Matches[2]) }
-            }
-        }
-    } catch {}
-    return $r
-}
-function Load-Rules { foreach ($r in (Read-Rules)) { Emit 'RULE' @($r[0], $r[1]) } }
-function Save-Rules($spec) {
-    New-Item -ItemType Directory -Path $global:DataRoot -Force | Out-Null
-    $out = @()
-    foreach ($x in ("$spec" -split ',')) {
-        if ($x -match '^\s*([A-Za-z0-9._ -]{1,40}?)(\.exe)?:(balanced|game|stable|save)\s*$') { $out += "$($Matches[1].Trim())|$($Matches[3])" }
-    }
-    [IO.File]::WriteAllLines($global:RulesFile, [string[]]$out)
-    Log "✔ บันทึกโปรไฟล์ตามโปรแกรมแล้ว ($($out.Count) รายการ)"
-}
-function Get-ModeIds($mode) {
-    switch ($mode) { 'game' { return $global:PresetGame } 'stable' { return $global:PresetStable } 'save' { return $global:PresetSave } default { return $global:PresetBalanced } }
-}
-function Write-ActiveFile($active) {
-    $lines = @(); foreach ($k in $active.Keys) { $lines += "$k|$($active[$k] -join ',')" }
-    try { [IO.File]::WriteAllLines($global:RulesActive, [string[]]$lines) } catch {}
-}
-function Revert-Ids($ids) {
-    foreach ($id in $ids) {
-        $t = $global:Tweaks | Where-Object { $_.Id -eq $id } | Select-Object -First 1
-        if ($t) { try { Revert-Tweak $t } catch { Log "↩ คืนค่า $($t.Name) ไม่สำเร็จ: $($_.Exception.Message)" } }
-    }
-}
-function Run-Rules {
-    New-Item -ItemType Directory -Path $global:DataRoot -Force | Out-Null
-    # ถ้าโปรแกรมถูกปิดไปตอนที่ยังใช้โปรไฟล์ค้างอยู่ ให้คืนค่าที่เหลือก่อน
-    try {
-        if (Test-Path $global:RulesActive) {
-            foreach ($l in [IO.File]::ReadAllLines($global:RulesActive)) {
-                if ($l -match '^[^|]+\|(.+)$') { Revert-Ids ($Matches[1] -split ','); Log '↩ คืนค่าที่ค้างจากครั้งก่อน' }
-            }
-            Remove-Item $global:RulesActive -ErrorAction SilentlyContinue
-        }
-    } catch {}
-    $active = @{}
-    Emit 'RULESTATE' @('', 'start')
-    Log '🎮 โปรไฟล์ตามโปรแกรมเริ่มทำงาน'
-    while ($true) {
-        try {
-            $running = @(Get-Process -ErrorAction SilentlyContinue | ForEach-Object { $_.ProcessName.ToLower() })
-            $rules = Read-Rules
-            $names = @($rules | ForEach-Object { $_[0].ToLower() })
-            foreach ($r in $rules) {
-                $n = $r[0].ToLower()
-                $on = $running -contains $n
-                if ($on -and -not $active.ContainsKey($n)) {
-                    $ids = @()
-                    foreach ($id in (Get-ModeIds $r[1])) {
-                        $t = $global:Tweaks | Where-Object { $_.Id -eq $id } | Select-Object -First 1
-                        if (-not $t) { continue }
-                        if (Get-Unsupported $t) { continue }
-                        try { if (Test-Tweak $t) { continue } } catch {}
-                        try { Backup-Tweaks @($t); Apply-Tweak $t; $ids += $id } catch { Log "✘ $($t.Name): $($_.Exception.Message)" }
-                    }
-                    $active[$n] = $ids
-                    Write-ActiveFile $active
-                    Log "🎮 พบ $($r[0]) -> ใช้โหมด $($r[1]) ($($ids.Count) รายการ)"
-                    Emit 'RULESTATE' @($r[0], 'active')
-                }
-                elseif (-not $on -and $active.ContainsKey($n)) {
-                    Revert-Ids $active[$n]
-                    $active.Remove($n)
-                    Write-ActiveFile $active
-                    Log "🎮 $($r[0]) ปิดแล้ว -> คืนค่าที่เคยปรับ"
-                    Emit 'RULESTATE' @($r[0], 'idle')
-                }
-            }
-            # กฎที่ถูกลบออกขณะยังใช้งานอยู่
-            foreach ($k in @($active.Keys)) {
-                if ($names -notcontains $k) { Revert-Ids $active[$k]; $active.Remove($k); Write-ActiveFile $active; Emit 'RULESTATE' @($k, 'idle') }
-            }
-            if ($active.Count -eq 0 -and (Test-Path $global:RulesActive)) { Remove-Item $global:RulesActive -ErrorAction SilentlyContinue }
-        } catch { Log "🎮 $($_.Exception.Message)" }
-        Start-Sleep -Seconds 5
-    }
-}
 
 # =====================================================================
 #  ตัวรับคำสั่ง
@@ -3390,6 +3319,10 @@ function Load-Profiles {
     }
     $w = Get-WlanState
     Emit 'WLAN' @([int]$w.Connected, "$($w.Profile)", "$($w.Signal)")
+    $tf = Join-Path $global:DataRoot 'wifi-target.txt'
+    $tgt = ''
+    if (Test-Path -LiteralPath $tf) { try { $tgt = (Get-Content -LiteralPath $tf -Raw -ErrorAction Stop).Trim() } catch {} }
+    Emit 'WTARGET' @($tgt)
 }
 
 $action = $env:WB_ACTION
@@ -3445,7 +3378,6 @@ try {
         'checks'    { Refresh-Tweaks; Send-Checks }
         'wd_pref'   { New-Item -ItemType Directory -Path $global:DataRoot -Force | Out-Null; $f = Join-Path $global:DataRoot 'watchdog.on'; if ($a1 -eq 'on') { Set-Content -Path $f -Value '1' } else { Remove-Item -Path $f -ErrorAction SilentlyContinue }; Log "ตั้ง Watchdog = $a1" }
         'wd_run'    { Run-Watchdog $a1 }
-        'rules_run' { Run-Rules }
         'vpn_run'   { Run-Vpn $a1 }
         'vg_fetch'  { Vpn-GateFetch }
         'vg_add'    { Vpn-GateAdd $a1 }
@@ -3459,9 +3391,6 @@ try {
         'vpn_geo'   { Vpn-GeoAll }
         'vpn_list'  { Vpn-List }
         'vpn_del'   { Vpn-Delete $a1; Vpn-List }
-        'rules_load' { Load-Rules }
-        'rules_save' { Save-Rules $a1 }
-        'rules_pref' { New-Item -ItemType Directory -Path $global:DataRoot -Force | Out-Null; $f = Join-Path $global:DataRoot 'rules.on'; if ($a1 -eq 'on') { Set-Content -Path $f -Value '1' } else { Remove-Item -Path $f -ErrorAction SilentlyContinue } }
         'mon_run'   { Run-Monitor $a1 }
         'mon_pref'  { New-Item -ItemType Directory -Path $global:DataRoot -Force | Out-Null; $f = Join-Path $global:DataRoot 'monitor.on'; if ($a1 -eq 'on') { Set-Content -Path $f -Value '1' } else { Remove-Item -Path $f -ErrorAction SilentlyContinue } }
         'hist_load' { Load-History $a1 }
@@ -3514,6 +3443,13 @@ try {
         'prof_unmetered' { Run-Native 'netsh' @('wlan', 'set', 'profileparameter', "name=$a1", 'cost=Unrestricted') }
         'prof_key'  { $k = (Get-Native 'netsh' @('wlan', 'show', 'profile', "name=$a1", 'key=clear')) | Where-Object { $_ -match 'Key Content' }; if ($k) { Log "รหัสผ่านของ $a1 : $(($k -split ':', 2)[1].Trim())" } else { Log "ℹ ไม่พบรหัสผ่านของ $a1" } }
         'prof_del'  { Run-Native 'netsh' @('wlan', 'delete', 'profile', "name=$a1"); Load-Profiles }
+        'prof_connect' {
+            $a = Need-Wifi
+            New-Item -ItemType Directory -Path $global:DataRoot -Force | Out-Null
+            Set-Content -Path (Join-Path $global:DataRoot 'wifi-target.txt') -Value $a1 -Encoding UTF8
+            $r = Run-Native 'netsh' @('wlan', 'connect', "name=$a1", "interface=$($a.Name)")
+            Log "เชื่อมต่อ $a1 แล้วตั้งเป็นเครือข่ายเป้าหมายให้ระบบต่ออัตโนมัติเลือกตัวนี้เมื่อหลุด"
+        }
         'wlansvc'   { Restart-WlanSvc }
         'ip_all'    { Set-Ipv4Auto; Check-Ipv4; Scan-Ipv4 }
         'ip_check'  { Check-Ipv4 }
@@ -3541,7 +3477,7 @@ try {
         default     { throw "ไม่รู้จักคำสั่ง: $action" }
     }
     if ($global:RecIp -and $action -in 'ip_all', 'ip_scan') { Emit 'REC' @($global:RecIp) }
-    if ($action -notin 'wd_run', 'mon_run', 'rules_run', 'vpn_run', 'nt_run', 'gm_run') { Send-Result }
+    if ($action -notin 'wd_run', 'mon_run', 'vpn_run', 'nt_run', 'gm_run') { Send-Result }
 } catch {
     Log "✘ ผิดพลาด: $($_.Exception.Message)"
     exit 1

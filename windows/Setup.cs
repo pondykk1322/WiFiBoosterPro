@@ -14,7 +14,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("WiFi Booster Pro Setup")]
 [assembly: AssemblyProduct("WiFi Booster Pro")]
-[assembly: AssemblyVersion("5.3.1.0")]
+[assembly: AssemblyVersion("5.4.0.0")]
 
 namespace WiFiBoosterSetup
 {
@@ -966,7 +966,8 @@ namespace WiFiBoosterSetup
         void Remove(bool data)
         {
             foreach (Process p in Process.GetProcessesByName(Program.App)) { try { p.Kill(); p.WaitForExit(3000); } catch (Exception) { } }
-            RunP("schtasks", "/delete /tn " + Program.App + " /f");
+            RunP("schtasks", "/delete /tn " + Program.App + " /f"); // เผื่อยังมีรุ่นเก่าที่ใช้ Task Scheduler
+            try { using (RegistryKey k = Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", true)) { if (k != null && k.GetValue(Program.App) != null) k.DeleteValue(Program.App); } } catch (Exception) { }
             try { File.Delete(Path.Combine(Program.Desktop(), Program.Title + ".lnk")); } catch (Exception) { }
             try { if (Directory.Exists(Program.StartDir())) Directory.Delete(Program.StartDir(), true); } catch (Exception) { }
             string dir = null;

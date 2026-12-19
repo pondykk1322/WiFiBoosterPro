@@ -8,15 +8,15 @@ const store = {
 const state = {
   page:'quick', busy:false, queue:[], adapter:null, up:false, current:null, failed:false,
   tweaks:[], status:{}, picked:new Set(), support:{}, caps:{}, presets:{}, chk:{},
-  drivers:[], drvFilter:'', profiles:[], wlan:null, rec:null, ipInput:'',
+  drivers:[], drvFilter:'', profiles:[], wlan:null, wdTarget:'', rec:null, ipInput:'',
   chkMode:'balanced', steps:[], last:null, res:null,
   vpn:{env:null,ping:{},geo:{},cf:'',sort:'name',profiles:[],st:'idle',ip:'',msg:'',pub:'',name:'',tab:'mine',want:'',retry:0,tried:new Set(),cands:[],ks:{st:'off',msg:''},leak:null,fastBusy:false,vg:{list:[],meta:null,cf:'',sort:'score',loading:false,fresh:false,added:new Set()}}, link:{mode:'auto',kind:'wifi',name:''}, ladp:{}, upd:null, pre:[], preFresh:false, updl:null,
   bb:{run:false,res:null,msg:'',worst:'',verdict:''},
   spd:{st:'idle',phase:'',now:0,pc:0,down:null,up:null,ping:null,jit:null,loaded:null,grade:'',how:'',prov:store.get('spd.prov','cf'),unavail:'',server:'',mode:store.get('spd.mode','normal'),hist:[],err:''},
   dev:{list:[],meta:null,scanning:false,fresh:false,err:'',vend:false},
-  wd:{on:false, state:'off', msg:'ปิดอยู่', interval:store.get('wd.iv','10')},
+  wd:{on:false, state:'off', msg:'ปิดอยู่', interval:store.get('wd.iv','30')},
   drvRec:{}, games:[], gping:{}, gsum:null, gpid:null, phone:null, ipchk:null,
-  rules:[], ruleState:{}, rulesOn:false, ruleDraft:'', ruleMode:'game', autostart:null,
+  autostart:null,
   nets:[], cur:null, chrec:{}, hist:[], hsum:null, histHours:store.get('hist.h','6'), mon:{on:false, last:null, err:''}
 };
 
@@ -36,13 +36,12 @@ const PAGES = [
   ['health','check','ตรวจระบบ','เช็กว่าเครื่องพร้อมใช้โปรแกรมไหม พร้อมสร้างไฟล์รายงานปัญหาให้ส่งต่อได้'],
   ['diag','pulse','วินิจฉัย','หาสาเหตุที่เน็ตช้า สแกนช่องสัญญาณและดูคำแนะนำ'],
   ['quality','history','คุณภาพเน็ต','บันทึกปิงและสัญญาณเป็นระยะ ดูย้อนหลังว่าหลุดหรือช้าตอนไหน'],
-  ['rules','game','โปรไฟล์ตามโปรแกรม','เปิดโปรแกรมที่กำหนด แล้วสลับโหมดให้เอง ปิดแล้วคืนค่า'],
   ['phone','phone','ต่อมือถือ (USB)','ตั้งค่าแอปมือถือผ่านสาย USB พร้อมเช็คสถานะ'],
   ['tools','tool','เครื่องมือ','สำรอง คืนค่า และเครื่องมือของ Windows'],
   ['settings','gear','ตั้งค่า','ธีม การทำงานเบื้องหลัง และข้อมูลโปรแกรม']
 ];
-const NAVGROUPS = [['network','เครือข่าย','globe',['dns','vpn','ipv4','profiles','lan','devices']],['tune','ปรับแต่ง','sliders',['tweaks','driver','rules','traffic']],['check','ตรวจสอบ','gauge',['health','diag','speed','bloat','quality']],['sys','เครื่องมือ','tool',['phone','tools']]];
-const APPVER=(window.__prefs&&window.__prefs.ver)||'5.3.1';
+const NAVGROUPS = [['network','เครือข่าย','globe',['dns','vpn','ipv4','profiles','lan','devices']],['tune','ปรับแต่ง','sliders',['tweaks','driver','traffic']],['check','ตรวจสอบ','gauge',['health','diag','speed','bloat','quality']],['sys','เครื่องมือ','tool',['phone','tools']]];
+const APPVER=(window.__prefs&&window.__prefs.ver)||'5.4.0';
 const NAVTOP=['quick'], NAVLAST=['settings'];
 let navOpen=(()=>{ try{ return new Set(JSON.parse(localStorage.getItem('wb_nav')||'null')||['network']); }catch(e){ return new Set(['network']); } })();
 function navSave(){ try{ localStorage.setItem('wb_nav',JSON.stringify([...navOpen])); }catch(e){} }
@@ -111,7 +110,6 @@ function run(action,a1,a2){
   if(action==='tweaks'){ state.tweaks=[]; state.support={}; }
   if(action==='game_list') state.games=[];
   if(action==='drv_load') state.drvRec={};
-  if(action==='rules_load'){ state.rulesLoaded=0; state.rules=[]; }
   if(action==='channels'){ state.nets=[]; state.cur=null; state.chrec={}; }
   if(action==='hist_load'){ state.hist=[]; state.hsum=null; }
   if(action==='game_ping'){ state.gping={}; state.gsum=null; state.gpid=a1; }
@@ -410,14 +408,14 @@ function watchdogCard(lan){
   const why=lan?null:unsupported('prof_load')||(state.caps.wifi&&!state.caps.wifi.ok&&state.caps.wifi.note)||null;
   const lab=WD_LABEL[state.wd.state]||['',''];
   const sw=h('input.switch',{type:'checkbox',checked:state.wd.on,onchange:()=>setWatchdog(sw.checked),'aria-label':'เปิดหรือปิดระบบต่อเน็ตอัตโนมัติ',...offAttrs(why)});
-  const iv=dropdown([['5','ทุก 5 วินาที'],['10','ทุก 10 วินาที'],['20','ทุก 20 วินาที'],['30','ทุก 30 วินาที']],state.wd.interval,v=>{state.wd.interval=v;store.set('wd.iv',v);if(state.wd.on){send({cmd:'wd_stop'});setTimeout(()=>send({cmd:'wd_start',a1:v}),400);}},'ความถี่ในการตรวจ');
+  const iv=dropdown([['20','ตรวจสำรองทุก 20 วิ'],['30','ตรวจสำรองทุก 30 วิ'],['60','ตรวจสำรองทุก 60 วิ'],['120','ตรวจสำรองทุก 120 วิ']],state.wd.interval,v=>{state.wd.interval=v;store.set('wd.iv',v);if(state.wd.on){send({cmd:'wd_stop'});setTimeout(()=>send({cmd:'wd_start',a1:v}),400);}},'ความถี่ตรวจสำรอง');
   return h('div.panel'+(state.wd.on&&lab[1]==='ok'?'.good':''),null,
     h('div.bar',null,h('span.ico',null,icon('shield')),
       h('div',{style:'flex:1;min-width:200px'},h('b',null,'ต่อเน็ตให้อัตโนมัติเมื่อหลุด'),
-        h('div.sub',{style:'font-size:13px'},'คอยตรวจเน็ต ถ้าหลุดหรือเชื่อมต่อไม่ได้ จะสั่งต่อใหม่ทันที (ต่อ Wi-Fi เดิม → ขอ IP ใหม่ → เปิดการ์ดใหม่ ตามลำดับ)'),
+        h('div.sub',{style:'font-size:13px'},'ไม่ได้วนถามถี่ๆ แต่ฟังเหตุการณ์เน็ตเปลี่ยนจาก Windows ตอบสนองทันทีที่หลุด (ต่อ Wi-Fi เดิม → ขอ IP ใหม่ → เปิดการ์ดใหม่) ส่วนความถี่ด้านล่างคือรอบตรวจสำรองเผื่อกรณีต่อเราท์เตอร์ได้แต่ออกเน็ตไม่ได้'),
         why&&h('span.why',null,'ไม่รองรับ: '+why)),
       state.wd.on&&h('span.pill.'+lab[1],null,h('i'),state.wd.msg||lab[0]),iv,sw),
-    h('small',{style:'display:block;color:var(--muted);margin-top:8px'},'โปรแกรมต้องเปิดค้างไว้ (ย่อหน้าต่างได้) ระบบจะทำงานเฉพาะตอนเปิดโปรแกรม'));
+    h('small',{style:'display:block;color:var(--muted);margin-top:8px'},'โปรแกรมต้องเปิดค้างไว้ (ย่อหน้าต่างได้) ระบบจะทำงานเฉพาะตอนเปิดโปรแกรม ใช้แรมน้อยลงเพราะไม่ต้องตื่นมาเช็กถี่ๆ'));
 }
 
 /* ---------- ช่องสัญญาณ Wi-Fi ---------- */
@@ -479,44 +477,6 @@ function qualityView(){
       h('div.bar',{style:'margin-top:8px;font-size:13px'},h('span.pill',null,h('i',{style:'background:#35d0e0'}),'ไปเราท์เตอร์'),h('span.pill',null,h('i',{style:'background:#6c9bff'}),'ไปอินเทอร์เน็ต'),dropIdx.length?h('span.pill.bad',null,h('i'),'แท่งแดง = ออกเน็ตไม่ได้'):null)),
     S.sig>=0?h('h2',null,'ความแรงสัญญาณ (%)'):null,S.sig>=0?h('div.panel',null,lineChart([{pts:H.map(x=>nz(x.sig)),color:'#43d69a'}],{max:100,xlabels:xl,h:150,label:'กราฟสัญญาณ'})):null,
     h('div.note.info',null,'ถ้าปิงไปเราท์เตอร์สูงหรือสัญญาณต่ำเป็นช่วงๆ ปัญหาอยู่ที่ Wi-Fi (ลองย่าน 5GHz หรือขยับเข้าใกล้เราท์เตอร์) แต่ถ้าปิงไปเราท์เตอร์ปกติและปิงไปอินเทอร์เน็ตสูงหรือหลุด ปัญหาอยู่ที่ผู้ให้บริการอินเทอร์เน็ต')];
-}
-
-/* ---------- โปรไฟล์ตามโปรแกรม ---------- */
-const MODENAME=Object.fromEntries(MODES);
-function saveRules(){ run('rules_save',state.rules.map(r=>r.name+':'+r.mode).join(',')); }
-function setRules(on){
-  state.rulesOn=on;
-  if(on){ send({cmd:'rules_start'}); run('rules_pref','on'); } else { send({cmd:'rules_stop'}); run('rules_pref','off'); }
-  renderNav(); render();
-}
-function rulesView(){
-  const sw=h('input.switch',{type:'checkbox',checked:state.rulesOn,onchange:()=>setRules(sw.checked),'aria-label':'เปิดหรือปิดโปรไฟล์ตามโปรแกรม'});
-  const card=h('div.panel'+(state.rulesOn?'.good':''),null,h('div.bar',null,h('span.ico',null,icon('game')),
-    h('div',{style:'flex:1;min-width:200px'},h('b',null,'สลับโหมดอัตโนมัติตามโปรแกรมที่เปิด'),
-      h('div.sub',{style:'font-size:13px'},'ตรวจทุก 5 วินาที เมื่อเจอโปรแกรมในรายการจะใช้โหมดที่กำหนด เมื่อปิดโปรแกรมจะคืนเฉพาะค่าที่โปรแกรมนี้เปลี่ยนให้ ไม่แตะค่าที่คุณตั้งไว้เอง')),sw));
-  const name=h('input',{type:'text',placeholder:'ชื่อโปรแกรม เช่น valorant','aria-label':'ชื่อโปรแกรม',value:state.ruleDraft,oninput:e=>{state.ruleDraft=e.target.value}});
-  const mode=dropdown(MODES,state.ruleMode,v=>{state.ruleMode=v},'โหมด');
-  const add=()=>{
-    const n=state.ruleDraft.trim().replace(/\.exe$/i,'');
-    if(!/^[A-Za-z0-9._ -]{1,40}$/.test(n)){ toast('ชื่อโปรแกรมใช้ได้เฉพาะ a-z ตัวเลข จุด ขีด และเว้นวรรค','bad'); return; }
-    if(state.rules.some(r=>r.name.toLowerCase()===n.toLowerCase())){ toast('มีโปรแกรมนี้ในรายการแล้ว','bad'); return; }
-    state.rules.push({name:n,mode:state.ruleMode}); state.ruleDraft=''; saveRules(); render();
-  };
-  const running=state.games.filter(g=>!state.rules.some(r=>r.name.toLowerCase()===g.name.toLowerCase()));
-  return [card,
-    h('h2',null,'เพิ่มโปรแกรม'),
-    h('div.panel',null,h('div.bar',null,name,mode,btn('เพิ่ม',add,'primary','check')),
-      h('div.bar',{style:'margin-top:12px'},btn('เลือกจากโปรแกรมที่เปิดอยู่',()=>run('game_list'),'small','refresh'),
-        ...running.slice(0,12).map(g=>btn(g.name,()=>{state.ruleDraft=g.name;render()},'small')))),
-    h('h2',null,'รายการ ('+state.rules.length+')'),
-    state.rules.length?h('div.list',null,state.rules.map((r,i)=>{
-      const st=state.ruleState[r.name.toLowerCase()];
-      const sel=dropdown(MODES,r.mode,v=>{r.mode=v;saveRules();render()},'โหมดของ '+r.name);
-      return h('div.row',null,h('span.ico'+(st==='active'?'.ok':''),null,icon('game')),
-        h('span.grow',null,h('b',null,r.name),h('small',null,st==='active'?'กำลังใช้โหมด '+MODENAME[r.mode]+' อยู่':'รอให้เปิดโปรแกรมนี้')),
-        sel,btn('ลบ',()=>{state.rules.splice(i,1);saveRules();render()},'small danger','trash'));
-    })):empty('ยังไม่มีโปรแกรมในรายการ'),
-    h('div.note.info',null,'โปรไฟล์ทำงานเมื่อโปรแกรมนี้เปิดค้างไว้ (ย่อเก็บที่ถาดระบบได้) ถ้าปิดโปรแกรมนี้ขณะที่เกมยังเปิดอยู่ ค่าที่ปรับไว้จะคงอยู่จนกว่าจะเปิดใหม่และปิดเกม')];
 }
 
 /* ---------- ตั้งค่า ---------- */
@@ -933,7 +893,7 @@ function settingsView(){
   const themeSeg=h('div.seg',null,[['light','สว่าง'],['dark','มืด']].map(o=>h('button'+(o[0]===th?'.on':''),{onclick:()=>{setTheme(o[0]);render();renderNav()}},o[1])));
   const auto=h('input.switch',{type:'checkbox',checked:state.autostart===true,disabled:state.autostart===null,onchange:()=>{send({cmd:'autostart',a1:auto.checked?'on':'off'});state.autostart=null;render()},'aria-label':'เปิดโปรแกรมอัตโนมัติ'});
   const row=(ic,t,sub,ctl)=>h('div.row',null,h('span.ico',null,icon(ic)),h('span.grow',null,h('b',null,t),h('small',null,sub)),ctl);
-  const ivSel=dropdown([['5','ทุก 5 วินาที'],['10','ทุก 10 วินาที'],['20','ทุก 20 วินาที'],['30','ทุก 30 วินาที']],state.wd.interval,v=>{state.wd.interval=v;store.set('wd.iv',v);if(state.wd.on){send({cmd:'wd_stop'});setTimeout(()=>send({cmd:'wd_start',a1:v}),400)}},'ความถี่ตรวจ Watchdog');
+  const ivSel=dropdown([['20','ทุก 20 วินาที'],['30','ทุก 30 วินาที'],['60','ทุก 60 วินาที'],['120','ทุก 120 วินาที']],state.wd.interval,v=>{state.wd.interval=v;store.set('wd.iv',v);if(state.wd.on){send({cmd:'wd_stop'});setTimeout(()=>send({cmd:'wd_start',a1:v}),400)}},'ความถี่ตรวจสำรอง Watchdog');
   const P=window.__prefs||(window.__prefs={});
   const updAuto=h('input.switch',{type:'checkbox',checked:P['update.auto']!=='0','aria-label':'ตรวจอัปเดตอัตโนมัติ',onchange:()=>{send({cmd:'pref',key:'update.auto',val:updAuto.checked?'1':'0'});P['update.auto']=updAuto.checked?'1':'0'}});
   const U=state.upd;
@@ -1261,11 +1221,17 @@ const VIEWS = {
   profiles(){
     const act=(a,n)=>btn(a[1],async()=>{if(!a[2]||await confirmBox(n,a[2]))run(a[0],n)},'small'+(a[2]?' danger':''));
     const A=[['prof_top','อันดับ 1'],['prof_auto','ต่ออัตโนมัติ'],['prof_manual','ต่อเอง'],['prof_unmetered','ไม่จำกัด'],['prof_key','ดูรหัสผ่าน'],['prof_del','ลบ','ลบเครือข่ายนี้? ต้องใส่รหัสใหม่ถ้าจะเชื่อมต่ออีก']];
-    const cur=state.wlan&&state.wlan.profile;
+    const cur=state.wlan&&state.wlan.profile, tgt=state.wdTarget;
     return [watchdogCard(),
       h('div.bar',{style:'margin-top:18px'},btn('รีเฟรช',()=>run('prof_load'),'','refresh'),btn('รีสตาร์ทบริการ WLAN',()=>run('wlansvc'),'','power')),
       h('h2',null,'เครือข่ายที่บันทึกไว้'),
-      state.profiles.length?h('div.list',null,state.profiles.map(n=>h('div.row',null,h('span.ico',null,icon('wifi')),h('span.grow',null,h('b',null,n),cur===n&&h('small',null,'กำลังเชื่อมต่อ'+(state.wlan.signal?' · สัญญาณ '+state.wlan.signal+'%':''))),h('div.actions',null,A.map(a=>act(a,n))))))
+      h('p.sub',null,'กด "เชื่อมต่อ" เพื่อสลับไปใช้เครือข่ายนั้นทันที และตั้งเป็นตัวที่ระบบต่อเน็ตอัตโนมัติจะเลือกให้เมื่อหลุด'),
+      state.profiles.length?h('div.list',null,state.profiles.map(n=>h('div.row',null,h('span.ico',null,icon('wifi')),
+        h('span.grow',null,h('b',null,n),
+          (cur===n||tgt===n)&&h('small',null,[cur===n?('กำลังเชื่อมต่อ'+(state.wlan.signal?' · สัญญาณ '+state.wlan.signal+'%':'')):null,tgt===n?'เป้าหมายต่ออัตโนมัติ':null].filter(Boolean).join(' · '))),
+        h('div.actions',null,
+          cur===n?h('span.badge.ok',null,'เชื่อมต่ออยู่'):btn('เชื่อมต่อ',()=>{state.wdTarget=n;run('prof_connect',n);},'small primary','wifi'),
+          A.map(a=>act(a,n))))))
         :empty(state.busy?'กำลังโหลด…':'ยังไม่มีเครือข่ายที่บันทึกไว้')];
   },
   lan(){ return lanView(); },
@@ -1334,7 +1300,6 @@ const VIEWS = {
         '1) ใช้สาย USB ที่ส่งข้อมูลได้ (บางเส้นชาร์จอย่างเดียว)','\n','2) ดึงแถบแจ้งเตือน เลือกโหมด USB เป็น "ถ่ายโอนไฟล์"','\n','3) เปิด ตัวเลือกนักพัฒนา → USB debugging แล้วกด "อนุญาต" ที่ป๊อปอัปบนมือถือ','\n','4) Xiaomi / Redmi / POCO: เปิด "USB debugging (Security settings)" และ "Install via USB" ด้วย','\n','5) ติดตั้งไดรเวอร์ USB ของยี่ห้อมือถือในคอม (Windows บางเครื่องต้องใช้)'),)
     ];
   },
-  rules:rulesView,
   settings:settingsView,
   tools(){ return [h('h2',null,'สำรองและคืนค่า'),rows(BACKUP),h('h2',null,'เครื่องมือของ Windows'),tiles(WINTOOLS)]; }
 };
@@ -1411,7 +1376,6 @@ function goPage(id){
   state.page=id; renderNav(); render(true);
   if(id==='quality') run('hist_load',state.histHours);
   if(id==='settings') send({cmd:'autostart',a1:'query'});
-  if(id==='rules') run('rules_load');
   if(id==='vpn'){ run('vpn_env'); vpnLoad(); }
   if(id==='speed'){ state.spd.hist=state.spd.hist; run('speed_hist'); }
   if(id==='devices'&&!state.dev.scanning){ state.dev.fresh=true; run('dev_list'); }
@@ -1436,7 +1400,7 @@ function renderNav(){
   state.navAuto=cur;
   NAVLAST.forEach(id=>items.push(mkItem(id)));
   items.push(h('div.card-adapter',null,h('span.dot'+(state.up?'.up':'')),state.adapter||'กำลังตรวจการ์ดเครือข่าย…',
-    (state.wd.on||state.mon.on||state.rulesOn)&&h('div',{style:'margin-top:6px;color:var(--ok)'},'ทำงานเบื้องหลัง: '+[state.wd.on&&'ต่อ Wi-Fi',state.mon.on&&'บันทึกเน็ต',state.rulesOn&&'โปรไฟล์โปรแกรม'].filter(Boolean).join(' · '))));
+    (state.wd.on||state.mon.on)&&h('div',{style:'margin-top:6px;color:var(--ok)'},'ทำงานเบื้องหลัง: '+[state.wd.on&&'ต่อ Wi-Fi',state.mon.on&&'บันทึกเน็ต',state.rulesOn&&'โปรไฟล์โปรแกรม'].filter(Boolean).join(' · '))));
   document.getElementById('nav').replaceChildren(...items);
 }
 
@@ -1493,6 +1457,7 @@ function onLine(line){
   else if(type==='DRV') state.drivers.push({name:f[0],value:f[1],options:f.slice(2).filter(Boolean)});
   else if(type==='PROF') state.profiles.push(f[0]);
   else if(type==='WLAN') state.wlan={connected:f[0]==='1',profile:f[1],signal:f[2]};
+  else if(type==='WTARGET') state.wdTarget=f[0]||'';
   else if(type==='REC'){ state.rec=f[0]; state.ipInput=f[0]; }
   else if(type==='STEP') state.steps.push({group:f[0],state:f[1],label:f[2],detail:f[3]||''});
   else if(type==='RESULT') state.res={ok:+f[0],skip:+f[1],fail:+f[2]};
@@ -1500,8 +1465,6 @@ function onLine(line){
   else if(type==='GPING'){ prog.real=Number(f[3])/Number(f[4]); const g=state.gping[f[0]]||(state.gping[f[0]]={label:f[2],s:[]}); g.s.push(Number(f[1])); if(state.page==='game') render(); }
   else if(type==='GSUM') state.gsum={worst:Number(f[0]),verdict:f[1],mode:f[2]};
   else if(type==='PHONE') state.phone={state:f[0],serial:f[1],model:f[2],android:f[3],installed:f[4]==='1',granted:f[5]==='1'};
-  else if(type==='RULE'){ if(!state.rulesLoaded) state.rules=[]; state.rulesLoaded=1; state.rules.push({name:f[0],mode:f[1]}); }
-  else if(type==='RULESTATE'){ if(f[0]) state.ruleState[f[0].toLowerCase()]=f[1]; if(state.page==='rules'&&!state.busy) render(); }
   else if(type==='NET') state.nets.push({ssid:f[0],bssid:f[1],sig:Number(f[2]),ch:Number(f[3]),band:f[4]});
   else if(type==='CUR') state.cur={ssid:f[0],channel:f[1],signal:f[2]};
   else if(type==='CHREC') state.chrec[f[0]]={best:f[1],score:f[2],cur:f[3],curScore:f[4]};
@@ -1533,7 +1496,6 @@ if(host) host.addEventListener('message',e=>{
   else if(m.t==='autostart'){ state.autostart=m.s==='on'; if(state.page==='settings') render(); }
   else if(m.t==='vpn_installed'){ if(m.s==='ok') toast('ติดตั้ง OpenVPN แล้ว'); else toast('ติดตั้ง OpenVPN ไม่สำเร็จ','bad'); run('vpn_env'); }
   else if(m.t==='vpn_end'){ if(state.vpn.st!=='idle'&&state.vpn.st!=='autherr'&&state.vpn.st!=='error'){ state.vpn.st='idle'; state.vpn.pub=''; state.vpn.ip=''; } renderNav(); if(state.page==='vpn') render(); }
-  else if(m.t==='rules_end'){ if(state.rulesOn){ state.rulesOn=false; renderNav(); if(state.page==='rules'&&!state.busy) render(); } }
   else if(m.t==='mon_end'){ if(state.mon.on){ state.mon.on=false; if(state.page==='quality'&&!state.busy) render(); } }
   else if(m.t==='wd_end'){ if(state.wd.on){ state.wd.state='error'; state.wd.msg='ระบบหยุดทำงาน กดเปิดใหม่'; state.wd.on=false; renderNav(); if(state.page==='profiles'&&!state.busy) render(); } }
 });
@@ -1547,10 +1509,9 @@ renderNav(); render(true); drawerHead();
   const mt=setInterval(()=>{ k=Math.min(k+1,msgs.length-1); if(m) m.textContent=msgs[k]; },1100);
   const chk=setInterval(()=>{ const el_=Date.now()-t0; if((el_>1300&&!state.busy)||el_>9000){ clearInterval(chk); clearInterval(mt); el.classList.add('gone'); setTimeout(()=>el.remove(),600); } },150);
 })();
-['info','caps','tweaks','drv_load','prof_load','rules_load','nt_rules_list'].forEach(a=>run(a));
+['info','caps','tweaks','drv_load','prof_load','nt_rules_list'].forEach(a=>run(a));
 /* ถ้าเคยเปิด Watchdog ไว้ ให้กลับมาทำงานต่อ */
-(function(){ const t=setInterval(()=>{ if(state.chk.rules===1&&!state.rulesOn){ state.rulesOn=true; send({cmd:'rules_start'}); renderNav(); }
-  if(state.chk.monitor===1&&!state.mon.on){ state.mon.on=true; send({cmd:'mon_start',a1:'30'}); }
+(function(){ const t=setInterval(()=>{ if(state.chk.monitor===1&&!state.mon.on){ state.mon.on=true; send({cmd:'mon_start',a1:'30'}); }
   if(state.chk.watchdog!==undefined){ clearInterval(t); if(state.chk.watchdog===1&&!state.wd.on){ state.wd.on=true; state.wd.state='start'; send({cmd:'wd_start',a1:state.wd.interval}); renderNav(); } } },600); setTimeout(()=>clearInterval(t),30000); })();
 
 (function(){

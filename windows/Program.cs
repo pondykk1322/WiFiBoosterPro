@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
+using System.Drawing.Drawing2D;
 using System.IO;
 using System.Reflection;
 using System.Runtime.InteropServices;
@@ -16,7 +17,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: AssemblyTitle("WiFi Booster Pro")]
 [assembly: AssemblyProduct("WiFi Booster Pro")]
-[assembly: AssemblyVersion("5.3.1.0")]
+[assembly: AssemblyVersion("5.4.0.0")]
 
 namespace WiFiBooster
 {
@@ -78,7 +79,93 @@ namespace WiFiBooster
         readonly object wdLock = new object();
 
         NotifyIcon tray;
-        bool reallyQuit, trayStart, tipShown;
+        [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
+        const int DWMWA_USE_IMMERSIVE_DARK_MODE = 20, DWMWA_CAPTION_COLOR = 35, DWMWA_TEXT_COLOR = 36, DWMWA_BORDER_COLOR = 34;
+        // ทำให้แถบหัวหน้าต่างเป็นธีมมืดเข้ากับตัวแอป (รองรับ Windows 11; บน Windows 10 ไม่มีผลแต่ไม่พัง)
+        void ApplyDarkTitleBar()
+        {
+            try
+            {
+                int on = 1; DwmSetWindowAttribute(Handle, DWMWA_USE_IMMERSIVE_DARK_MODE, ref on, 4);
+                int cap = ColorTranslator.ToWin32(Color.FromArgb(14, 22, 42)); DwmSetWindowAttribute(Handle, DWMWA_CAPTION_COLOR, ref cap, 4);
+                int txt = ColorTranslator.ToWin32(Color.FromArgb(226, 232, 245)); DwmSetWindowAttribute(Handle, DWMWA_TEXT_COLOR, ref txt, 4);
+                int brd = ColorTranslator.ToWin32(Color.FromArgb(30, 41, 66)); DwmSetWindowAttribute(Handle, DWMWA_BORDER_COLOR, ref brd, 4);
+            }
+            catch (Exception) { }
+        }
+        protected override void OnHandleCreated(EventArgs e) { base.OnHandleCreated(e); ApplyDarkTitleBar(); }
+
+        // เมนูคลิกขวาที่ไอคอนถาดระบบ: ธีมมืดเรียบคลีนแบบเดียวกับตัวแอป (แนวเดียวกับเมนูของ Discord แต่ไม่ก็อปของเขา)
+        static readonly Color TrayBg = Color.FromArgb(22, 30, 50), TrayHover = Color.FromArgb(37, 48, 77), TrayInk = Color.FromArgb(226, 232, 245), TrayMuted = Color.FromArgb(140, 152, 180);
+        class TrayColors : ProfessionalColorTable
+        {
+            public override Color ToolStripDropDownBackground { get { return TrayBg; } }
+            public override Color ImageMarginGradientBegin { get { return TrayBg; } }
+            public override Color ImageMarginGradientMiddle { get { return TrayBg; } }
+            public override Color ImageMarginGradientEnd { get { return TrayBg; } }
+            public override Color MenuBorder { get { return Color.FromArgb(44, 56, 86); } }
+            public override Color MenuItemBorder { get { return Color.Transparent; } }
+            public override Color MenuItemSelected { get { return TrayHover; } }
+            public override Color MenuItemSelectedGradientBegin { get { return TrayHover; } }
+            public override Color MenuItemSelectedGradientEnd { get { return TrayHover; } }
+            public override Color MenuItemPressedGradientBegin { get { return TrayHover; } }
+            public override Color MenuItemPressedGradientEnd { get { return TrayHover; } }
+            public override Color SeparatorDark { get { return Color.FromArgb(44, 56, 86); } }
+            public override Color SeparatorLight { get { return Color.FromArgb(44, 56, 86); } }
+        }
+        class TrayRenderer : ToolStripProfessionalRenderer
+        {
+            public TrayRenderer() : base(new TrayColors()) { RoundedEdges = false; }
+            protected override void OnRenderItemText(ToolStripItemTextRenderEventArgs e)
+            {
+                e.TextColor = e.Item.Enabled ? TrayInk : TrayMuted;
+                base.OnRenderItemText(e);
+            }
+            protected override void OnRenderSeparator(ToolStripSeparatorRenderEventArgs e)
+            {
+                Rectangle b = e.Item.ContentRectangle;
+                using (Pen p = new Pen(Color.FromArgb(44, 56, 86))) e.Graphics.DrawLine(p, b.Left + 10, b.Height / 2, b.Right - 10, b.Height / 2);
+            }
+            protected override void OnRenderToolStripBorder(ToolStripRenderEventArgs e) { }
+        }
+        ContextMenuStrip BuildTrayMenu()
+        {
+            ContextMenuStrip menu = new ContextMenuStrip();
+            menu.Renderer = new TrayRenderer();
+            menu.BackColor = TrayBg;
+            menu.ForeColor = TrayInk;
+            menu.Font = new Font("Segoe UI", 9.5f);
+            menu.ShowImageMargin = false;
+            menu.Padding = new Padding(6, 10, 6, 10);
+            ToolStripLabel head = new ToolStripLabel("WiFi Booster Pro") { Font = new Font("Segoe UI", 9.5f, FontStyle.Bold), ForeColor = TrayInk, Enabled = false, Padding = new Padding(10, 2, 10, 0) };
+            ToolStripLabel sub = new ToolStripLabel(L.T("เร่งความเร็ว Wi-Fi")) { Font = new Font("Segoe UI", 8.25f), ForeColor = TrayMuted, Enabled = false, Padding = new Padding(10, 0, 10, 4) };
+            menu.Items.Add(head);
+            menu.Items.Add(sub);
+            menu.Items.Add(new ToolStripSeparator());
+            ToolStripMenuItem openIt = new ToolStripMenuItem(L.T("เปิดหน้าต่าง")) { Padding = new Padding(8, 5, 8, 5) };
+            openIt.Click += delegate { ShowMain(); };
+            ToolStripMenuItem quitIt = new ToolStripMenuItem(L.T("ออกจากโปรแกรม")) { Padding = new Padding(8, 5, 8, 5) };
+            quitIt.Click += delegate { Quit(); };
+            menu.Items.Add(openIt);
+            menu.Items.Add(quitIt);
+            menu.Opening += delegate
+            {
+                using (GraphicsPath gp = RoundRect(new Rectangle(0, 0, menu.Width, menu.Height), 10)) menu.Region = new Region(gp);
+            };
+            return menu;
+        }
+        static GraphicsPath RoundRect(Rectangle r, int radius)
+        {
+            GraphicsPath p = new GraphicsPath();
+            int d = radius * 2;
+            p.AddArc(r.X, r.Y, d, d, 180, 90);
+            p.AddArc(r.Right - d, r.Y, d, d, 270, 90);
+            p.AddArc(r.Right - d, r.Bottom - d, d, d, 0, 90);
+            p.AddArc(r.X, r.Bottom - d, d, d, 90, 90);
+            p.CloseFigure();
+            return p;
+        }
+        bool reallyQuit, trayStart;
         readonly object prefLock = new object();
 
         // แบบพกพา: ถ้ามีไฟล์ portable.txt ข้างโปรแกรม จะเก็บข้อมูลไว้ในโฟลเดอร์ Data ข้างโปรแกรมแทน
@@ -171,25 +258,26 @@ namespace WiFiBooster
             catch (Exception) { return -1; }
         }
 
-        // เปิดโปรแกรมอัตโนมัติตอนเข้า Windows ผ่าน Task Scheduler (ใช้สิทธิ์สูงสุดโดยไม่ต้องกดยืนยัน UAC ทุกครั้ง)
-        // ถ้างานเปิดอัตโนมัติชี้ไปที่ .exe ตัวอื่น (เช่นรุ่นเก่า) ให้แก้ให้ชี้มาที่ตัวที่กำลังรันอยู่
+        // เปิดอัตโนมัติผ่าน Windows Startup จริง (HKCU Run key) ขึ้นในรายการ Startup Apps ของ Windows
+        // (Settings > Apps > Startup) แทน Task Scheduler เดิม
+        const string RunValueName = "WiFiBoosterPro";
+        static Microsoft.Win32.RegistryKey RunKey(bool write)
+        {
+            return Microsoft.Win32.Registry.CurrentUser.OpenSubKey(@"Software\Microsoft\Windows\CurrentVersion\Run", write);
+        }
         void FixAutostartPath()
         {
             ThreadPool.QueueUserWorkItem(delegate
             {
                 try
                 {
-                    const string tn = "WiFiBoosterPro";
-                    ProcessStartInfo p = new ProcessStartInfo("schtasks", "/query /tn " + tn + " /xml");
-                    p.CreateNoWindow = true; p.UseShellExecute = false; p.RedirectStandardOutput = true; p.RedirectStandardError = true;
-                    p.StandardOutputEncoding = Encoding.Unicode;
-                    string xml;
-                    using (Process pr = Process.Start(p)) { xml = pr.StandardOutput.ReadToEnd(); pr.StandardError.ReadToEnd(); pr.WaitForExit(15000); if (pr.ExitCode != 0) return; }
-                    Match m = Regex.Match(xml, "<Command>([^<]*)</Command>");
-                    if (!m.Success) return;
-                    string cur = System.Net.WebUtility.HtmlDecode(m.Groups[1].Value).Trim().Trim('"');
-                    if (string.Equals(cur, Application.ExecutablePath, StringComparison.OrdinalIgnoreCase)) return;
-                    RunHidden("schtasks", "/create /tn " + tn + " /tr \"\\\"" + Application.ExecutablePath + "\\\" --tray\" /sc onlogon /delay 0000:20 /rl highest /f");
+                    string want = "\"" + Application.ExecutablePath + "\" --tray";
+                    object cur;
+                    using (Microsoft.Win32.RegistryKey k = RunKey(false)) { cur = k == null ? null : k.GetValue(RunValueName); }
+                    if (cur == null) return; // ยังไม่ได้เปิดใช้งาน ไม่ต้องทำอะไร
+                    string curS = ("" + cur);
+                    if (curS.IndexOf(Application.ExecutablePath, StringComparison.OrdinalIgnoreCase) >= 0) return;
+                    using (Microsoft.Win32.RegistryKey k = RunKey(true)) { if (k != null) k.SetValue(RunValueName, want); }
                 }
                 catch (Exception) { }
             });
@@ -217,12 +305,21 @@ namespace WiFiBooster
         {
             ThreadPool.QueueUserWorkItem(delegate
             {
-                const string tn = "WiFiBoosterPro";
-                if (mode == "on")
-                    RunHidden("schtasks", "/create /tn " + tn + " /tr \"\\\"" + Application.ExecutablePath + "\\\" --tray\" /sc onlogon /delay 0000:20 /rl highest /f");
-                else if (mode == "off")
-                    RunHidden("schtasks", "/delete /tn " + tn + " /f");
-                Post("autostart", RunHidden("schtasks", "/query /tn " + tn) == 0 ? "on" : "off", true);
+                try
+                {
+                    if (mode == "on")
+                    {
+                        using (Microsoft.Win32.RegistryKey k = RunKey(true)) { if (k != null) k.SetValue(RunValueName, "\"" + Application.ExecutablePath + "\" --tray"); }
+                    }
+                    else if (mode == "off")
+                    {
+                        using (Microsoft.Win32.RegistryKey k = RunKey(true)) { if (k != null && k.GetValue(RunValueName) != null) k.DeleteValue(RunValueName); }
+                    }
+                }
+                catch (Exception) { }
+                bool on = false;
+                try { using (Microsoft.Win32.RegistryKey k = RunKey(false)) { on = k != null && k.GetValue(RunValueName) != null; } } catch (Exception) { }
+                Post("autostart", on ? "on" : "off", true);
             });
         }
 
@@ -246,9 +343,7 @@ namespace WiFiBooster
             tray = new NotifyIcon();
             tray.Icon = Icon ?? SystemIcons.Application;
             tray.Text = "WiFi Booster Pro";
-            ContextMenuStrip menu = new ContextMenuStrip();
-            menu.Items.Add(L.T("เปิดหน้าต่าง"), null, delegate { ShowMain(); });
-            menu.Items.Add(L.T("ออกจากโปรแกรม"), null, delegate { Quit(); });
+            ContextMenuStrip menu = BuildTrayMenu();
             tray.ContextMenuStrip = menu;
             tray.DoubleClick += delegate { ShowMain(); };
             tray.Visible = true;
@@ -265,8 +360,7 @@ namespace WiFiBooster
                 if (!reallyQuit && e.CloseReason == CloseReason.UserClosing && BgAlive())
                 {
                     e.Cancel = true;
-                    Hide();
-                    if (!tipShown) { tipShown = true; tray.ShowBalloonTip(4000, "WiFi Booster Pro", L.T("ยังทำงานอยู่เบื้องหลัง คลิกขวาที่ไอคอนเพื่อเปิดหรือออก"), ToolTipIcon.Info); }
+                    Hide(); // ย่อเก็บไว้ที่ถาดระบบเงียบๆ ไม่แจ้งเตือน
                     return;
                 }
                 if (busy && MessageBox.Show(L.T("กำลังทำงานอยู่ ต้องการปิดโปรแกรมใช่หรือไม่?"), Text, MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) e.Cancel = true;
@@ -391,8 +485,6 @@ namespace WiFiBooster
                 if (cmd == "wd_stop") { StopBg("wd"); return; }
                 if (cmd == "pref") { SetPref(m.ContainsKey("key") ? (string)m["key"] : null, m.ContainsKey("val") ? (string)m["val"] : null); return; }
                 if (cmd == "autostart") { Autostart(m.ContainsKey("a1") ? (string)m["a1"] : "query"); return; }
-                if (cmd == "rules_start") { StartBg("rules", "rules_run", "5"); return; }
-                if (cmd == "rules_stop") { StopBg("rules"); return; }
                 if (cmd == "mon_start") { StartBg("mon", "mon_run", m.ContainsKey("a1") ? (string)m["a1"] : "30"); return; }
                 if (cmd == "mon_stop") { StopBg("mon"); return; }
                 if (cmd == "nt_start") { StartBg("nt", "nt_run", "1"); return; }
