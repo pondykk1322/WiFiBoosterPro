@@ -27,7 +27,7 @@ const PAGES = [
   ['dns','globe','DNS','เลือกผู้ให้บริการแปลงชื่อเว็บ'],
   ['tweaks','sliders','ปรับแต่งขั้นสูง','รายการที่เครื่องนี้ไม่รองรับจะกดไม่ได้ สำรองค่าเดิมก่อนปรับทุกครั้ง'],
   ['driver','chip','ตั้งค่าการ์ด','ปรับได้ทุกตัวเลือกที่ไดรเวอร์ของการ์ดคุณมี'],
-  ['profiles','bookmark','โปรไฟล์ Wi-Fi','จัดการเครือข่าย และให้โปรแกรมต่อใหม่เมื่อหลุด'],
+  ['profiles','bookmark','WiFi','จัดการเครือข่าย และให้โปรแกรมต่อใหม่เมื่อหลุด'],
   ['ipv4','hash','IPv4','ตรวจละเอียดก่อนตั้ง IP ทุกครั้ง'],
   ['traffic','pulse','คุมเน็ตรายโปรแกรม','ดูว่าโปรแกรมไหนใช้เน็ตอยู่ ปรับความสำคัญ จำกัดอัปโหลด บล็อก และตั้งโควตาข้อมูล'],
   ['speed','gauge','ความเร็วเน็ต','วัดดาวน์โหลด อัปโหลด ปิง และดูว่าเน็ตหน่วงตอนมีคนโหลดหนักไหม'],
@@ -41,7 +41,7 @@ const PAGES = [
   ['settings','gear','ตั้งค่า','ธีม การทำงานเบื้องหลัง และข้อมูลโปรแกรม']
 ];
 const NAVGROUPS = [['network','เครือข่าย','globe',['dns','vpn','ipv4','profiles','lan','devices']],['tune','ปรับแต่ง','sliders',['tweaks','driver','traffic']],['check','ตรวจสอบ','gauge',['health','diag','speed','bloat','quality']],['sys','เครื่องมือ','tool',['phone','tools']]];
-const APPVER=(window.__prefs&&window.__prefs.ver)||'5.4.0';
+const APPVER=(window.__prefs&&window.__prefs.ver)||'5.5.0';
 const NAVTOP=['quick'], NAVLAST=['settings'];
 let navOpen=(()=>{ try{ return new Set(JSON.parse(localStorage.getItem('wb_nav')||'null')||['network']); }catch(e){ return new Set(['network']); } })();
 function navSave(){ try{ localStorage.setItem('wb_nav',JSON.stringify([...navOpen])); }catch(e){} }
@@ -637,14 +637,14 @@ function vpnHero(){
 function vgView(){
   const v=state.vpn, g=v.vg;
   const cnt={}; g.list.forEach(x=>{ cnt[x.cc]=cnt[x.cc]||{n:0,name:x.cn}; cnt[x.cc].n++; });
-  const opts=[['','ทุกประเทศ ('+g.list.length+')'],...Object.keys(cnt).sort((x,y)=>cnt[x].name.localeCompare(cnt[y].name)).map(k=>[k,cnt[k].name+' ('+cnt[k].n+')'])];
+  const opts=[['','ทุกประเทศ ('+g.list.length+')'],...Object.keys(cnt).sort((x,y)=>cnt[x].name.localeCompare(cnt[y].name)).map(k=>[k,cnt[k].name+' ('+cnt[k].n+')',FLAGS[k.toLowerCase()]])];
   if(g.cf&&!cnt[g.cf]) g.cf='';
   const key={score:x=>-x.score,speed:x=>-x.mbps,ping:x=>x.ping||1e9,sess:x=>x.ses}[g.sort];
   const shown=g.list.filter(x=>!g.cf||x.cc===g.cf).sort((x,y)=>key(x)-key(y));
   const rows=shown.slice(0,60).map(x=>{
     const have=g.added.has(x.ip)||v.profiles.some(p=>p.name==='VG-'+x.cc+'-'+x.ip);
     return h('div.row',null,h('span.ico',null,icon('globe')),
-      h('span.grow',null,h('b',null,x.cn+' ('+x.cc+') · '+x.ip),h('small',null,x.mbps+' Mbps · ปิง '+(x.ping||'?')+' ms · ผู้ใช้ตอนนี้ '+x.ses+' · เปิดมา '+x.days+' วัน'+(x.log?' · log: '+x.log:''))),
+      h('span.grow',null,h('b',{style:'display:flex;align-items:center;gap:7px'},flagImg(x.cc,'flagic'),x.cn+' ('+x.cc+') · '+x.ip),h('small',null,x.mbps+' Mbps · ปิง '+(x.ping||'?')+' ms · ผู้ใช้ตอนนี้ '+x.ses+' · เปิดมา '+x.days+' วัน'+(x.log?' · log: '+x.log:''))),
       have?h('span.badge.ok',null,'เพิ่มแล้ว'):btn('เพิ่ม',()=>vgAdd([x.ip]),'small','plus'),
       btn(have?'เชื่อมต่อ':'เพิ่มและเชื่อมต่อ',()=>{ const pf=v.profiles.find(p=>p.name==='VG-'+x.cc+'-'+x.ip); if(pf) vpnConnect(pf); else vgAdd([x.ip],x.ip); },'small primary','shield'));
   });
@@ -696,7 +696,7 @@ function vpnMine(){
   const envCard=!e?null:!e.path?h('div.note.warn',null,h('div',null,'ต้องมี OpenVPN Community ก่อนจึงจะเชื่อมต่อ VPN ได้'),h('div.bar',{style:'margin:10px 0'},btn('ติดตั้ง OpenVPN ที่มากับโปรแกรม',()=>send({cmd:'vpn_install'}),'primary','download')),(e.conn?'พบแอป OpenVPN Connect แต่ใช้ควบคุมจากแอปนี้ไม่ได้ เพราะไม่มีตัวเชื่อมต่อ (openvpn.exe) ให้เรียก ':'ไม่พบ OpenVPN ในเครื่อง ')+'ให้ติดตั้ง "OpenVPN Community" เพิ่ม (openvpn.net/community-downloads) ติดตั้งคู่กับ Connect ได้ ไม่ต้องถอนของเดิม แล้วกด "ตรวจ OpenVPN ใหม่"'):
     h('div.note.info',null,'พบ '+(e.ver||'OpenVPN')+' ที่ '+e.path);
   const cnt={}; v.profiles.forEach(x=>{const g=v.geo[x.name]; if(g&&g.cc){ cnt[g.cc]=cnt[g.cc]||{n:0,name:g.country}; cnt[g.cc].n++; }});
-  const countryOpts=[['','ทุกประเทศ ('+v.profiles.length+')'],...Object.keys(cnt).sort((a,b)=>cnt[a].name.localeCompare(cnt[b].name)).map(k=>[k,cnt[k].name+' ('+cnt[k].n+')'])];
+  const countryOpts=[['','ทุกประเทศ ('+v.profiles.length+')'],...Object.keys(cnt).sort((a,b)=>cnt[a].name.localeCompare(cnt[b].name)).map(k=>[k,cnt[k].name+' ('+cnt[k].n+')',FLAGS[k.toLowerCase()]])];
   if(v.cf&&!cnt[v.cf]) v.cf='';
   const rows=vpnSorted().map(pf=>{
     const bad=pf.ext.length>0, badges=[];
@@ -704,8 +704,9 @@ function vpnMine(){
     if(pf.blocked.length) badges.push(h('span.badge.na',{title:pf.blocked.join(', ')},'ตัดคำสั่งอันตราย '+pf.blocked.length));
     if(bad) badges.push(h('span.badge.na',{title:pf.ext.join(', ')},'อ้างไฟล์ภายนอก'));
     const act=v.st!=='idle'&&v.name===pf.name&&live;
+    const geo=v.geo[pf.name];
     return h('div.row'+(bad?'.off':''),null,h('span.ico',null,icon('shield')),
-      h('span.grow',null,h('b',null,pf.name+(v.geo[pf.name]&&v.geo[pf.name].country?'  ·  '+v.geo[pf.name].country+(v.geo[pf.name].cc?' ('+v.geo[pf.name].cc+')':''):'')),h('small',null,(pf.remote||'ไม่พบที่อยู่เซิร์ฟเวอร์')+(bad?' · ใช้ไม่ได้: ต้องฝังใบรับรองในไฟล์เดียว':'')),badges.length?h('div.bar',{style:'margin-top:6px'},badges):null),
+      h('span.grow',null,h('b',{style:'display:flex;align-items:center;gap:7px'},flagImg(geo&&geo.cc,'flagic'),pf.name+(geo&&geo.country?'  ·  '+geo.country+(geo.cc?' ('+geo.cc+')':''):'')),h('small',null,(pf.remote||'ไม่พบที่อยู่เซิร์ฟเวอร์')+(bad?' · ใช้ไม่ได้: ต้องฝังใบรับรองในไฟล์เดียว':'')),badges.length?h('div.bar',{style:'margin-top:6px'},badges):null),
       pingBadge(v.ping[pf.name]),
       btn('ปิง',()=>run('vpn_ping',pf.name),'small','pulse'),
       act?h('span.badge.ok',null,v.st==='connected'?'เชื่อมอยู่':'กำลังต่อ'):btn('เชื่อมต่อ',()=>vpnConnect(pf),'small primary','shield'),
@@ -888,6 +889,26 @@ function askUpdate(){
   confirmBox('มีเวอร์ชันใหม่ '+U.latest,'เวอร์ชันของคุณคือ '+U.cur+' ถ้ากดอัปเดต โปรแกรมจะดาวน์โหลด ตรวจความถูกต้อง ปิดตัวเอง ติดตั้งทับของเดิม แล้วเปิดใหม่ให้ทันที (ถ้ากำลังต่อ VPN จะถูกตัดการเชื่อมต่อ) การตั้งค่าและข้อมูลของคุณจะไม่หาย','อัปเดตเลย').then(ok=>{
     if(!ok) return; state.updBusy=true; state.updl=null; toast('กำลังดาวน์โหลดอัปเดต…'); run('upd_install'); });
 }
+async function ramSaveNow(){
+  const items=[];
+  if(state.wd.on) items.push({id:'wd',label:'ต่อเน็ตอัตโนมัติ (Watchdog)'});
+  if(state.mon.on) items.push({id:'mon',label:'บันทึกคุณภาพเน็ต'});
+  if(gm.on) items.push({id:'gm',label:'ปิงเกมเรียลไทม์'+(gm.name?' ('+gm.name+')':'')});
+  const picked=await checklistBox('ประหยัดแรมทันที','เลือกสิ่งที่กำลังทำงานเบื้องหลังที่จะปิด (ติ๊กไว้ให้ครบตามค่าแนะนำ ปรับได้)',items,'ปิดที่เลือก');
+  if(!picked) return;
+  if(picked.includes('wd')) setWatchdog(false);
+  if(picked.includes('mon')) setMonitor(false);
+  if(picked.includes('gm')) gmStop();
+  if(picked.length) toast('ปิดฟีเจอร์เบื้องหลังที่เลือกแล้ว');
+  render();
+}
+function ramEnableAll(){
+  let did=false;
+  if(!state.wd.on){ setWatchdog(true); did=true; }
+  if(!state.mon.on){ setMonitor(true); did=true; }
+  toast(did?'เปิดใช้ฟีเจอร์เบื้องหลังทั้งหมดแล้ว (ปิงเกมต้องเลือกเกมเองที่หน้า เช็คปิงเกม)':'เปิดอยู่ครบแล้ว');
+  render();
+}
 function settingsView(){
   const th=currentTheme();
   const themeSeg=h('div.seg',null,[['light','สว่าง'],['dark','มืด']].map(o=>h('button'+(o[0]===th?'.on':''),{onclick:()=>{setTheme(o[0]);render();renderNav()}},o[1])));
@@ -909,10 +930,14 @@ function settingsView(){
       row('clock','ตรวจอัตโนมัติตอนเปิดโปรแกรม','ตรวจวันละครั้งตอนเปิดโปรแกรม ไม่ต้องกดเอง',updAuto)),
     h('h2',null,'หน้าตา'),h('div.list',null,row('sun','ธีม','เลือกโทนสว่างหรือมืด โปรแกรมจำค่าที่เลือกไว้',themeSeg),
       row('globe','ภาษา / Language','เลือกภาษาของโปรแกรม (ไทย / English)',h('div.seg',null,[['th','ไทย'],['en','English']].map(o=>h('button'+(o[0]===(window.I18N?I18N.lang:'th')?'.on':''),{onclick:()=>{ if(window.I18N){ I18N.set(o[0]); render(); renderNav(); } }},o[1]))))),
-    h('h2',null,'การทำงานเบื้องหลัง'),h('div.list',null,
+    h('h2',null,'การทำงานเบื้องหลัง (ประหยัดแรม)'),h('div.list',null,
       row('power','เปิดโปรแกรมอัตโนมัติเมื่อเข้า Windows','เริ่มแบบซ่อนที่ถาดระบบ ไม่ต้องกดยืนยันสิทธิ์ผู้ดูแลทุกครั้ง และเปิดฟีเจอร์เบื้องหลังที่เปิดไว้ให้เอง',auto),
-      row('shield','ความถี่ตรวจของ "ต่อเน็ตอัตโนมัติ"','ถี่ขึ้นหายหลุดเร็วขึ้น แต่ใช้ทรัพยากรมากขึ้นเล็กน้อย',ivSel)),
-    h('div.note.info',null,'เมื่อมีฟีเจอร์เบื้องหลังเปิดอยู่ (ต่อเน็ตอัตโนมัติ, บันทึกคุณภาพเน็ต, โปรไฟล์ตามโปรแกรม) การกดปิดหน้าต่างจะย่อไปอยู่ที่ถาดระบบแทน คลิกขวาที่ไอคอนเพื่อเปิดหรือออกจากโปรแกรม'),
+      row('shield','ต่อเน็ตอัตโนมัติเมื่อหลุด (Watchdog)',state.wd.on?'กำลังทำงาน · '+(state.wd.msg||''):'ปิดอยู่',h('input.switch',{type:'checkbox',checked:state.wd.on,onchange:e=>setWatchdog(e.target.checked),'aria-label':'เปิดหรือปิดระบบต่อเน็ตอัตโนมัติ'})),
+      row('shield','ความถี่ตรวจสำรองของ "ต่อเน็ตอัตโนมัติ"','ถี่ขึ้นหายหลุดเร็วขึ้น แต่ใช้ทรัพยากรมากขึ้นเล็กน้อย',ivSel),
+      row('pulse','บันทึกคุณภาพเน็ต',state.mon.on?'กำลังบันทึกทุก 30 วินาที':'ปิดอยู่',h('input.switch',{type:'checkbox',checked:state.mon.on,onchange:e=>setMonitor(e.target.checked),'aria-label':'เปิดหรือปิดการบันทึกคุณภาพเน็ต'})),
+      row('game','ปิงเกมเรียลไทม์',gm.on?'กำลังติดตาม '+(gm.name||''):'ปิดอยู่ · เริ่มได้จากหน้า เช็คปิงเกม',gm.on?btn('ปิด',()=>{gmStop();render()},'small danger'):null)),
+    h('div.bar',{style:'margin-top:4px'},btn('ประหยัดแรมทันที',ramSaveNow,'','leaf'),btn('เปิดใช้ทั้งหมด',ramEnableAll,'','bolt')),
+    h('div.note.info',null,'เมื่อมีฟีเจอร์เบื้องหลังเปิดอยู่ (ต่อเน็ตอัตโนมัติ, บันทึกคุณภาพเน็ต) การกดปิดหน้าต่างจะย่อไปอยู่ที่ถาดระบบแทน คลิกขวาที่ไอคอนเพื่อเปิดหรือออกจากโปรแกรม'),
     h('h2',null,'ข้อมูลโปรแกรม'),h('div.list',null,
       row('file','เวอร์ชัน','WiFi Booster Pro '+APPVER+' (คอม)'+(P.portable==='1'?' · แบบพกพา เก็บข้อมูลในโฟลเดอร์ Data ข้างโปรแกรม':''),h("span.badge",null,APPVER)),
       row('file','โฟลเดอร์ไฟล์สำรอง','ค่า registry เดิมที่สำรองไว้ก่อนปรับแต่ง',btn('เปิด',()=>run('backupdir'),'small')))
@@ -1219,19 +1244,25 @@ const VIEWS = {
       h('h2',null,'ตัวเลือกของการ์ด ('+state.drivers.length+')'),list];
   },
   profiles(){
-    const act=(a,n)=>btn(a[1],async()=>{if(!a[2]||await confirmBox(n,a[2]))run(a[0],n)},'small'+(a[2]?' danger':''));
-    const A=[['prof_top','อันดับ 1'],['prof_auto','ต่ออัตโนมัติ'],['prof_manual','ต่อเอง'],['prof_unmetered','ไม่จำกัด'],['prof_key','ดูรหัสผ่าน'],['prof_del','ลบ','ลบเครือข่ายนี้? ต้องใส่รหัสใหม่ถ้าจะเชื่อมต่ออีก']];
     const cur=state.wlan&&state.wlan.profile, tgt=state.wdTarget;
+    const moreItems=n=>[
+      {label:'ตั้งอันดับ 1 และเชื่อมต่อทันที',fn:()=>{state.wdTarget=n;run('prof_top',n);}},
+      {label:'ต่ออัตโนมัติเมื่ออยู่ในระยะ',fn:()=>run('prof_auto',n)},
+      {label:'ต่อเอง (ไม่ต่ออัตโนมัติ)',fn:()=>run('prof_manual',n)},
+      {label:'ตั้งเป็นเน็ตไม่จำกัด',fn:()=>run('prof_unmetered',n)},
+      {label:'ดูรหัสผ่าน',fn:()=>run('prof_key',n)},
+      {label:'ลบเครือข่ายนี้',danger:true,fn:async()=>{if(await confirmBox(n,'ลบเครือข่ายนี้? ต้องใส่รหัสใหม่ถ้าจะเชื่อมต่ออีก'))run('prof_del',n);}}
+    ];
     return [watchdogCard(),
       h('div.bar',{style:'margin-top:18px'},btn('รีเฟรช',()=>run('prof_load'),'','refresh'),btn('รีสตาร์ทบริการ WLAN',()=>run('wlansvc'),'','power')),
       h('h2',null,'เครือข่ายที่บันทึกไว้'),
-      h('p.sub',null,'กด "เชื่อมต่อ" เพื่อสลับไปใช้เครือข่ายนั้นทันที และตั้งเป็นตัวที่ระบบต่อเน็ตอัตโนมัติจะเลือกให้เมื่อหลุด'),
+      h('p.sub',null,'กด "เชื่อมต่อ" เพื่อสลับไปใช้เครือข่ายนั้นทันที และตั้งเป็นตัวที่ระบบต่อเน็ตอัตโนมัติจะเลือกให้เมื่อหลุด · กด ⋮ เพื่อดูตัวเลือกอื่น ๆ'),
       state.profiles.length?h('div.list',null,state.profiles.map(n=>h('div.row',null,h('span.ico',null,icon('wifi')),
         h('span.grow',null,h('b',null,n),
           (cur===n||tgt===n)&&h('small',null,[cur===n?('กำลังเชื่อมต่อ'+(state.wlan.signal?' · สัญญาณ '+state.wlan.signal+'%':'')):null,tgt===n?'เป้าหมายต่ออัตโนมัติ':null].filter(Boolean).join(' · '))),
         h('div.actions',null,
           cur===n?h('span.badge.ok',null,'เชื่อมต่ออยู่'):btn('เชื่อมต่อ',()=>{state.wdTarget=n;run('prof_connect',n);},'small primary','wifi'),
-          A.map(a=>act(a,n))))))
+          menuButton(moreItems(n),'ตัวเลือกเพิ่มเติมของ '+n)))))
         :empty(state.busy?'กำลังโหลด…':'ยังไม่มีเครือข่ายที่บันทึกไว้')];
   },
   lan(){ return lanView(); },
@@ -1400,7 +1431,7 @@ function renderNav(){
   state.navAuto=cur;
   NAVLAST.forEach(id=>items.push(mkItem(id)));
   items.push(h('div.card-adapter',null,h('span.dot'+(state.up?'.up':'')),state.adapter||'กำลังตรวจการ์ดเครือข่าย…',
-    (state.wd.on||state.mon.on)&&h('div',{style:'margin-top:6px;color:var(--ok)'},'ทำงานเบื้องหลัง: '+[state.wd.on&&'ต่อ Wi-Fi',state.mon.on&&'บันทึกเน็ต',state.rulesOn&&'โปรไฟล์โปรแกรม'].filter(Boolean).join(' · '))));
+    (state.wd.on||state.mon.on)&&h('div',{style:'margin-top:6px;color:var(--ok)'},'ทำงานเบื้องหลัง: '+[state.wd.on&&'ต่อ Wi-Fi',state.mon.on&&'บันทึกเน็ต'].filter(Boolean).join(' · '))));
   document.getElementById('nav').replaceChildren(...items);
 }
 

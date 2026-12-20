@@ -14,7 +14,8 @@ const ICONS = {
   gauge:'M4 18a9 9 0 1 1 16 0M12 14l4-5', download:'M12 3v12M7 11l5 5 5-5M5 21h14', block:'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18M5.700 5.700l12.600 12.600',
   apps:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z', gear:'M12 8.500a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2',
   phone:'M8 2h8a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1M11 18h2',
-  file:'M6 3h8l5 5v13H6zM14 3v5h5', power:'M12 3v9M7 6a8 8 0 1 0 10 0', copy:'M9 9h11v11H9zM5 15H4V4h11v1', list:'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01'
+  file:'M6 3h8l5 5v13H6zM14 3v5h5', power:'M12 3v9M7 6a8 8 0 1 0 10 0', copy:'M9 9h11v11H9zM5 15H4V4h11v1', list:'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01',
+  more:'M12 5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3M12 10.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3M12 16a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3'
 };
 function icon(name){
   const ns='http://www.w3.org/2000/svg', s=document.createElementNS(ns,'svg'), p=document.createElementNS(ns,'path');
@@ -51,6 +52,19 @@ function confirmBox(title,message,okText){
     const shade=h('div.shade',{onclick:e=>{if(e.target===shade)close(false)},onkeydown:e=>{if(e.key==='Escape')close(false)}},
       h('div.modal',{role:'dialog'},h('h1',null,title),h('p',null,message),h('div.bar',null,cancel,btn(okText||'ดำเนินการ',()=>close(true),'primary'))));
     document.body.append(shade); cancel.focus();
+  });
+}
+/* ป๊อปอัปติ๊กเลือกหลายรายการ items:[{id,label,checked}] -> คืน array ของ id ที่ติ๊ก หรือ null ถ้ายกเลิก */
+function checklistBox(title,message,items,okText){
+  return new Promise(done=>{
+    const close=v=>{shade.remove();done(v)};
+    const boxes=items.map(it=>h('input',{type:'checkbox',checked:it.checked!==false}));
+    const rows=items.map((it,i)=>h('label.clrow',{style:'display:flex;align-items:center;gap:10px;padding:9px 2px;cursor:pointer'},boxes[i],h('span',null,it.label)));
+    const cancel=btn('ยกเลิก',()=>close(null));
+    const ok=btn(okText||'ดำเนินการ',()=>close(items.filter((it,i)=>boxes[i].checked).map(it=>it.id)),'primary');
+    const shade=h('div.shade',{onclick:e=>{if(e.target===shade)close(null)},onkeydown:e=>{if(e.key==='Escape')close(null)}},
+      h('div.modal',{role:'dialog'},h('h1',null,title),message&&h('p',null,message),h('div.cllist',null,rows.length?rows:h('p.sub',null,'ไม่มีอะไรทำงานเบื้องหลังอยู่ตอนนี้')),h('div.bar',null,cancel,rows.length?ok:null)));
+    document.body.append(shade);
   });
 }
 document.addEventListener('pointerdown',e=>{
@@ -145,5 +159,33 @@ function dropdown(opts,value,onchange,label){
   };
   el.addEventListener('click',()=>pop?close():open());
   paint();
+  return el;
+}
+
+/* ปุ่มเมนูเพิ่มเติม (⋮) แบบเลื่อนไหล items=[{label,fn,danger}] ใช้ยุบปุ่มรองที่รกจอให้เป็นระเบียบ */
+function menuButton(items,label){
+  let pop=null;
+  const el=h('button.btn.small.icon-only',{type:'button','aria-label':label||'เพิ่มเติม','aria-haspopup':'menu','aria-expanded':'false'},icon('more'));
+  const close=()=>{
+    if(!pop) return; const p=pop; pop=null; p.classList.remove('in'); setTimeout(()=>p.remove(),170);
+    document.removeEventListener('pointerdown',away,true); document.removeEventListener('keydown',key,true); el.setAttribute('aria-expanded','false');
+  };
+  const away=e=>{ if(pop&&!pop.contains(e.target)&&!el.contains(e.target)) close(); };
+  const key=e=>{ if(e.key==='Escape'){ e.preventDefault(); close(); el.focus(); } };
+  const open=()=>{
+    document.querySelectorAll('.ddpop').forEach(x=>x.remove());
+    pop=h('div.ddpop',{role:'menu'},items.map(it=>h('button.ddopt'+(it.danger?'.danger':''),{type:'button',role:'menuitem',onclick:()=>{close();it.fn();}},h('span.ddtx',null,it.label))));
+    document.body.append(pop);
+    const r=el.getBoundingClientRect(), w=Math.max(r.width,180);
+    pop.style.minWidth=w+'px';
+    const ph=Math.min(pop.scrollHeight,320), below=innerHeight-r.bottom-10, up=below<ph&&r.top>below;
+    pop.style.left=Math.max(8,Math.min(r.right-w,innerWidth-w-8))+'px';
+    if(up){ pop.style.bottom=(innerHeight-r.top+6)+'px'; pop.style.transformOrigin='bottom'; } else pop.style.top=(r.bottom+6)+'px';
+    pop.style.maxHeight=Math.max(120,up?r.top-16:below)+'px';
+    requestAnimationFrame(()=>pop.classList.add('in'));
+    el.setAttribute('aria-expanded','true');
+    document.addEventListener('pointerdown',away,true); document.addEventListener('keydown',key,true);
+  };
+  el.addEventListener('click',()=>pop?close():open());
   return el;
 }

@@ -1562,6 +1562,19 @@ function Probe-OvpnUdp($ip, [int]$port) {
     } catch {} finally { $u.Close() }
     return -1
 }
+# จำประเทศล่าสุดของแต่ละโปรไฟล์ไว้ในไฟล์เล็กๆ ให้ฝั่ง C# (เมนูคลิกขวาถาดระบบ) อ่านไปแสดงธงได้โดยไม่ต้องรอ WebView
+function Save-VpnFlag([string]$n, [string]$code) {
+    if (-not $n -or -not $code) { return }
+    try {
+        $dir = Vpn-Dir; New-Item -ItemType Directory -Path $dir -Force | Out-Null
+        $f = Join-Path $dir 'flags.tsv'
+        $rows = @{}
+        if (Test-Path -LiteralPath $f) { foreach ($l in (Get-Content -LiteralPath $f -Encoding UTF8)) { $p = $l -split "`t", 2; if ($p.Count -eq 2) { $rows[$p[0]] = $p[1] } } }
+        $rows[$n] = $code.ToLowerInvariant()
+        $out = ($rows.GetEnumerator() | ForEach-Object { "$($_.Key)`t$($_.Value)" }) -join "`r`n"
+        Set-Content -Path $f -Value $out -Encoding UTF8
+    } catch {}
+}
 function Vpn-GeoAll {
     foreach ($f in @(Get-ChildItem -LiteralPath (Vpn-Dir) -Filter '*.ovpn' -File -ErrorAction SilentlyContinue | Sort-Object Name)) {
         $n = $f.BaseName; if (-not (Test-VpnName $n)) { continue }
@@ -1572,6 +1585,7 @@ function Vpn-GeoAll {
         if (-not $ip) { continue }
         $g = Vpn-Geo $ip.ToString()
         Emit 'VPNGEO' @($n, $ip.ToString(), $g[0], $g[1])
+        Save-VpnFlag $n $g[0]
     }
 }
 # วัดปิงไปยังเซิร์ฟเวอร์ (remote) ของแต่ละโปรไฟล์ และหาประเทศจาก IP เซิร์ฟเวอร์ (ส่งเฉพาะ IP เซิร์ฟเวอร์ ไม่ส่ง IP ของผู้ใช้)
@@ -1610,6 +1624,7 @@ function Vpn-Ping([string]$only) {
         $avg = if ($ms.Count) { [int][Math]::Round(($ms | Measure-Object -Average).Average) } else { -1 }
         $loss = [int][Math]::Round(100 * ($tries - $ms.Count) / $tries)
         Emit 'VPNPING' @($n, $ip.ToString(), $avg, $loss, $method, $geo[0], $geo[1])
+        Save-VpnFlag $n $geo[0]
     }
 }
 # ---------- VPN Gate (รายชื่อเซิร์ฟเวอร์ฟรีจากมหาวิทยาลัยสึคุบะ) ----------
@@ -3437,7 +3452,15 @@ try {
         'drv_rec'   { Log '== ตั้งค่าไดรเวอร์ตามที่แนะนำ =='; [void](Apply-DriverRecommended $true); Load-Driver }
         'drv_reset' { $a = Need-Wifi; Reset-NetAdapterAdvancedProperty -Name $a.Name -DisplayName '*' -ErrorAction Stop; Step 'driver' 'ok' 'รีเซ็ตค่าไดรเวอร์เป็นค่าเริ่มต้น'; $global:Res.ok++; Start-Sleep -Seconds 3; Load-Driver }
         'prof_load' { Load-Profiles }
-        'prof_top'  { $a = Need-Wifi; Run-Native 'netsh' @('wlan', 'set', 'profileorder', "name=$a1", "interface=$($a.Name)", 'priority=1'); Load-Profiles }
+        'prof_top'  {
+            $a = Need-Wifi
+            Run-Native 'netsh' @('wlan', 'set', 'profileorder', "name=$a1", "interface=$($a.Name)", 'priority=1')
+            New-Item -ItemType Directory -Path $global:DataRoot -Force | Out-Null
+            Set-Content -Path (Join-Path $global:DataRoot 'wifi-target.txt') -Value $a1 -Encoding UTF8
+            Run-Native 'netsh' @('wlan', 'connect', "name=$a1", "interface=$($a.Name)")
+            Log "ตั้ง $a1 เป็นอันดับ 1 แล้วเชื่อมต่อทันที และตั้งเป็นเครือข่ายเป้าหมายให้ระบบต่ออัตโนมัติเลือกตัวนี้เมื่อหลุด"
+            Load-Profiles
+        }
         'prof_auto' { Run-Native 'netsh' @('wlan', 'set', 'profileparameter', "name=$a1", 'connectionmode=auto') }
         'prof_manual' { Run-Native 'netsh' @('wlan', 'set', 'profileparameter', "name=$a1", 'connectionmode=manual') }
         'prof_unmetered' { Run-Native 'netsh' @('wlan', 'set', 'profileparameter', "name=$a1", 'cost=Unrestricted') }

@@ -17,7 +17,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: AssemblyTitle("WiFi Booster Pro")]
 [assembly: AssemblyProduct("WiFi Booster Pro")]
-[assembly: AssemblyVersion("5.4.0.0")]
+[assembly: AssemblyVersion("5.5.0.0")]
 
 namespace WiFiBooster
 {
@@ -33,7 +33,10 @@ namespace WiFiBooster
             { "กำลังทำงานอยู่ ต้องการปิดโปรแกรมใช่หรือไม่?", "The app is busy. Close it anyway?" },
             { "เปิดหน้าจอโปรแกรมไม่ได้\n\n", "The app screen could not be opened\n\n" },
             { "\n\nลองปิดโปรแกรมนี้ที่ค้างอยู่ใน Task Manager (WiFi Booster Pro และ msedgewebview2) แล้วเปิดใหม่\nหรือติดตั้ง Microsoft Edge WebView2 Runtime (ตัวติดตั้ง Setup.exe มีให้ในตัว)", "\n\nTry closing any stuck copy in Task Manager (WiFi Booster Pro and msedgewebview2), then reopen it\nor install Microsoft Edge WebView2 Runtime (the Setup.exe installer includes it)" },
-            { "\n\nสร้างไฟล์รายงานไว้ให้แล้ว ส่งไฟล์นี้มาได้เลย:\n", "\n\nA report file was created for you. Please send this file:\n" }
+            { "\n\nสร้างไฟล์รายงานไว้ให้แล้ว ส่งไฟล์นี้มาได้เลย:\n", "\n\nA report file was created for you. Please send this file:\n" },
+            { "เชื่อมต่อ VPN", "Connect VPN" },
+            { "ยังไม่มีโปรไฟล์ VPN (เพิ่มได้ในหน้า VPN)", "No VPN profiles yet (add one on the VPN page)" },
+            { "กำลังเชื่อมต่อ VPN: ", "Connecting VPN: " }
         };
         public static void Init()
         {
@@ -137,11 +140,33 @@ namespace WiFiBooster
             menu.Font = new Font("Segoe UI", 9.5f);
             menu.ShowImageMargin = false;
             menu.Padding = new Padding(6, 10, 6, 10);
-            ToolStripLabel head = new ToolStripLabel("WiFi Booster Pro") { Font = new Font("Segoe UI", 9.5f, FontStyle.Bold), ForeColor = TrayInk, Enabled = false, Padding = new Padding(10, 2, 10, 0) };
-            ToolStripLabel sub = new ToolStripLabel(L.T("เร่งความเร็ว Wi-Fi")) { Font = new Font("Segoe UI", 8.25f), ForeColor = TrayMuted, Enabled = false, Padding = new Padding(10, 0, 10, 4) };
-            menu.Items.Add(head);
-            menu.Items.Add(sub);
+
+            Panel headPanel = new Panel { Size = new Size(206, 46), BackColor = TrayBg, Margin = new Padding(0) };
+            try
+            {
+                if (Icon != null)
+                {
+                    PictureBox pic = new PictureBox { Image = Icon.ToBitmap(), SizeMode = PictureBoxSizeMode.Zoom, Size = new Size(30, 30), Location = new Point(10, 8), BackColor = Color.Transparent };
+                    headPanel.Controls.Add(pic);
+                }
+            }
+            catch (Exception) { }
+            Label t1 = new Label { Text = "WiFi Booster Pro", ForeColor = TrayInk, Font = new Font("Segoe UI", 9.5f, FontStyle.Bold), AutoSize = true, Location = new Point(48, 7), BackColor = Color.Transparent };
+            Label t2 = new Label { Text = L.T("เร่งความเร็ว Wi-Fi"), ForeColor = TrayMuted, Font = new Font("Segoe UI", 8.25f), AutoSize = true, Location = new Point(48, 24), BackColor = Color.Transparent };
+            headPanel.Controls.Add(t1); headPanel.Controls.Add(t2);
+            ToolStripControlHost headHost = new ToolStripControlHost(headPanel) { Margin = new Padding(0), Padding = new Padding(0), AutoSize = false };
+            menu.Items.Add(headHost);
             menu.Items.Add(new ToolStripSeparator());
+
+            ToolStripMenuItem vpnIt = new ToolStripMenuItem(L.T("เชื่อมต่อ VPN")) { Padding = new Padding(8, 5, 8, 5) };
+            vpnIt.DropDown.Renderer = new TrayRenderer();
+            vpnIt.DropDown.BackColor = TrayBg;
+            vpnIt.DropDown.ForeColor = TrayInk;
+            vpnIt.DropDown.Font = menu.Font;
+            vpnIt.DropDownOpening += delegate { PopulateVpnMenu(vpnIt); };
+            menu.Items.Add(vpnIt);
+            menu.Items.Add(new ToolStripSeparator());
+
             ToolStripMenuItem openIt = new ToolStripMenuItem(L.T("เปิดหน้าต่าง")) { Padding = new Padding(8, 5, 8, 5) };
             openIt.Click += delegate { ShowMain(); };
             ToolStripMenuItem quitIt = new ToolStripMenuItem(L.T("ออกจากโปรแกรม")) { Padding = new Padding(8, 5, 8, 5) };
@@ -153,6 +178,72 @@ namespace WiFiBooster
                 using (GraphicsPath gp = RoundRect(new Rectangle(0, 0, menu.Width, menu.Height), 10)) menu.Region = new Region(gp);
             };
             return menu;
+        }
+        // เติมเมนูย่อย "เชื่อมต่อ VPN" ด้วยโปรไฟล์ .ovpn ที่ผู้ใช้เคยนำเข้าไว้เท่านั้น (ไม่ใช่รายชื่อ VPN Gate สาธารณะ)
+        void PopulateVpnMenu(ToolStripMenuItem vpnIt)
+        {
+            vpnIt.DropDownItems.Clear();
+            string[] files;
+            try { files = Directory.GetFiles(VpnDir(), "*.ovpn"); } catch (Exception) { files = new string[0]; }
+            Array.Sort(files, StringComparer.OrdinalIgnoreCase);
+            if (files.Length == 0)
+            {
+                vpnIt.DropDownItems.Add(new ToolStripMenuItem(L.T("ยังไม่มีโปรไฟล์ VPN (เพิ่มได้ในหน้า VPN)")) { Enabled = false });
+                return;
+            }
+            Dictionary<string, string> flags = ReadVpnFlags();
+            foreach (string f in files)
+            {
+                string name = Path.GetFileNameWithoutExtension(f);
+                if (!VpnName.IsMatch(name)) continue;
+                ToolStripMenuItem it = new ToolStripMenuItem(name);
+                string code;
+                if (flags.TryGetValue(name, out code))
+                {
+                    Image img = LoadFlag(code);
+                    if (img != null) it.Image = img;
+                }
+                it.Click += delegate { VpnStart(new Dictionary<string, object> { { "name", name } }); ShowConnectBalloon(name); };
+                vpnIt.DropDownItems.Add(it);
+            }
+        }
+        // อ่านรหัสประเทศล่าสุดต่อโปรไฟล์ที่ engine.ps1 บันทึกไว้ (vpn\flags.tsv) เพื่อแสดงธงโดยไม่ต้องรอ WebView โหลด
+        Dictionary<string, string> ReadVpnFlags()
+        {
+            Dictionary<string, string> d = new Dictionary<string, string>();
+            try
+            {
+                string f = Path.Combine(VpnDir(), "flags.tsv");
+                if (File.Exists(f))
+                    foreach (string line in File.ReadAllLines(f, Encoding.UTF8))
+                    {
+                        int i = line.IndexOf('\t');
+                        if (i > 0) d[line.Substring(0, i)] = line.Substring(i + 1).Trim();
+                    }
+            }
+            catch (Exception) { }
+            return d;
+        }
+        static readonly Dictionary<string, Image> flagCache = new Dictionary<string, Image>();
+        static Image LoadFlag(string code)
+        {
+            if (string.IsNullOrEmpty(code)) return null;
+            code = code.ToLowerInvariant();
+            Image cached;
+            if (flagCache.TryGetValue(code, out cached)) return cached;
+            Image img = null;
+            try
+            {
+                string p = Path.Combine(HomeDir(), "flags", code + ".png");
+                if (File.Exists(p)) img = Image.FromFile(p);
+            }
+            catch (Exception) { }
+            flagCache[code] = img;
+            return img;
+        }
+        void ShowConnectBalloon(string name)
+        {
+            try { tray.BalloonTipTitle = "WiFi Booster Pro"; tray.BalloonTipText = L.T("กำลังเชื่อมต่อ VPN: ") + name; tray.ShowBalloonTip(2500); } catch (Exception) { }
         }
         static GraphicsPath RoundRect(Rectangle r, int radius)
         {
@@ -385,6 +476,7 @@ namespace WiFiBooster
                 .Replace("<script src=\"lang-en.js\"></script>", "<script>" + Resource("lang-en.js") + "</script>")
                 .Replace("<script src=\"i18n.js\"></script>", "<script>" + Resource("i18n.js") + "</script>")
                 .Replace("<script src=\"ui.js\"></script>", "<script>" + Resource("ui.js") + "</script>")
+                .Replace("<script src=\"flags.js\"></script>", "<script>" + Resource("flags.js") + "</script>")
                 .Replace("<script src=\"app.js\"></script>", "<script>" + Resource("app.js") + "</script>");
         }
 
