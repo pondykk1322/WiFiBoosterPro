@@ -41,7 +41,7 @@ const PAGES = [
   ['settings','gear','ตั้งค่า','ธีม การทำงานเบื้องหลัง และข้อมูลโปรแกรม']
 ];
 const NAVGROUPS = [['network','เครือข่าย','globe',['dns','vpn','ipv4','profiles','lan','devices']],['tune','ปรับแต่ง','sliders',['tweaks','driver','traffic']],['check','ตรวจสอบ','gauge',['health','diag','speed','bloat','quality']],['sys','เครื่องมือ','tool',['phone','tools']]];
-const APPVER=(window.__prefs&&window.__prefs.ver)||'5.5.0';
+const APPVER=(window.__prefs&&window.__prefs.ver)||'5.5.1';
 const NAVTOP=['quick'], NAVLAST=['settings'];
 let navOpen=(()=>{ try{ return new Set(JSON.parse(localStorage.getItem('wb_nav')||'null')||['network']); }catch(e){ return new Set(['network']); } })();
 function navSave(){ try{ localStorage.setItem('wb_nav',JSON.stringify([...navOpen])); }catch(e){} }
@@ -470,7 +470,7 @@ function qualityView(){
   const stat=(t,v,sub,tone)=>h('div.stat',null,h('div',null,h('b',{style:'font-size:20px'+(tone?';color:var(--'+tone+')':'')},v),h('small',null,t+(sub?' · '+sub:''))));
   const verdict=S.drops===0&&S.p95<=80?['good','คุณภาพดีตลอดช่วงนี้']:S.drops>0&&up<95?['bad','มีช่วงที่ออกเน็ตไม่ได้บ่อย ('+S.drops+' ครั้ง) ดูแท่งสีแดงบนกราฟว่าเกิดเวลาไหน']:['warn','ใช้ได้ แต่มีช่วงที่ช้าหรือแกว่ง (ปิงช่วงแย่ 5% สูงสุด '+S.p95+' ms)'];
   return [card,h('div.bar',{style:'margin:14px 0'},seg,btn('โหลดใหม่',()=>run('hist_load',state.histHours),'small','refresh'),
-      btn('ล้างประวัติ',async()=>{if(await confirmBox('ล้างประวัติ','ลบข้อมูลที่บันทึกไว้ทั้งหมด')){run('hist_clear');run('hist_load',state.histHours)}},'small danger','trash')),
+      btn('ล้างประวัติ',async()=>{if(await confirmBox('ล้างประวัติคุณภาพเน็ต','ลบข้อมูลคุณภาพเน็ตที่บันทึกไว้ทั้งหมดในเครื่องนี้ กู้คืนไม่ได้','ล้างประวัติ')){run('hist_clear');run('hist_load',state.histHours)}},'small danger','trash')),
     h('div.panel.'+verdict[0],null,h('b',null,verdict[1])),
     h('div.stats',null,stat('ออนไลน์',up+'%',S.n+' ตัวอย่าง',up>=99?'ok':up>=95?'warn':'bad'),stat('ปิงเฉลี่ย',S.avg+' ms',''),stat('ปิงช่วงแย่ (95%)',S.p95+' ms','สูงสุด '+S.max,S.p95>100?'warn':''),stat('สัญญาณเฉลี่ย',S.sig>=0?S.sig+'%':'–','',S.sig>=0&&S.sig<50?'warn':'')),
     h('h2',null,'ปิง (ms)'),h('div.panel',null,lineChart([{pts:H.map(x=>nz(x.gw)),color:'#35d0e0'},{pts:H.map(x=>nz(x.net)),color:'#6c9bff'}],{bad:dropIdx,xlabels:xl,label:'กราฟปิง'}),
@@ -670,7 +670,7 @@ function secView(){
     h('h2',null,'ตัวเลือกความปลอดภัย'),
     h('div.list',null,
       row('shield','Kill switch (ตัดเน็ตเมื่อ VPN หลุด)','ใช้ Windows Firewall บล็อกการออกเน็ตทั้งเครื่อง ยกเว้นผ่านอุโมงค์ VPN จึงไม่มีข้อมูลหลุดออกทาง IP จริง มีผลตอนเชื่อมต่อครั้งถัดไป',
-        sw('ks','0',()=>confirmBox('เปิด Kill switch','ตอนเชื่อมต่อ VPN สำเร็จ โปรแกรมจะตั้งค่า Windows Firewall ให้บล็อกการออกเน็ตทุกอย่างที่ไม่ผ่านอุโมงค์ VPN และคืนค่าให้เองเมื่อกดตัดการเชื่อมต่อหรือปิดโปรแกรม ถ้าเน็ตหายผิดปกติใช้ปุ่ม "คืนเน็ตทันที" ในหน้านี้ เปิดใช้งานใช่หรือไม่?','เปิดใช้'))),
+        sw('ks','0',()=>confirmBox('เปิด Kill switch','ตอนเชื่อมต่อ VPN สำเร็จ โปรแกรมจะตั้งค่า Windows Firewall ให้บล็อกการออกเน็ตทุกอย่างที่ไม่ผ่านอุโมงค์ VPN และคืนค่าให้เองเมื่อกดตัดการเชื่อมต่อหรือปิดโปรแกรม ถ้าเน็ตหายผิดปกติใช้ปุ่ม "คืนเน็ตทันที" ในหน้านี้','เปิดใช้'))),
       row('plug','อนุญาตเครือข่ายในบ้านขณะใช้ Kill switch','ให้ใช้เครื่องพิมพ์ NAS หรือเปิดหน้าเราท์เตอร์ได้ (การถาม DNS ไปที่เราท์เตอร์ยังถูกบล็อกอยู่)',sw('lan','1')),
       row('globe','กัน DNS รั่ว (block-outside-dns)','สั่ง OpenVPN บล็อกการถาม DNS นอกอุโมงค์ ถ้าเชื่อมต่อไม่ได้หลังเปิดข้อนี้ ให้ปิดข้อนี้',sw('nodns','0')),
       row('refresh','ต่อใหม่อัตโนมัติเมื่อหลุด','ลองโปรไฟล์เดิม 3 ครั้ง (โปรไฟล์ที่ต้องใช้รหัสผ่านใช้รหัสที่กรอกไว้ในหน้าต่างนี้เท่านั้น ไม่บันทึกลงดิสก์)',sw('auto','1')),
@@ -778,7 +778,7 @@ function providerPicker(){
 const toolOf=id=>(SPD_PROV[id]||{}).tool;
 const provArg=()=>{ const s=state.spd; return s.prov==='fastcli'?s.prov:'cf'; };
 const startSpeed=()=>{ const s=state.spd; s.st='run'; s.phase='ping'; s.now=0; s.pc=0; s.down=s.up=s.ping=s.jit=s.loaded=null; s.grade=''; s.err=''; s.unavail=''; s.unavailMsg=''; s.server=''; render(); run('speed_test',s.mode,provArg()); };
-const installTool=id=>{ const s=state.spd; const go=()=>{ s.autoRun=true; s.unavail=''; s.unavailMsg=''; run('tool_install',id); }; if(id==='fastcli'){ confirmBox('ติดตั้ง Node.js และ fast-cli','จะโหลดและติดตั้ง Node.js กับ fast-cli ให้ รวมราว 200 MB ใช้เวลาหลายนาที ต้องมีอินเทอร์เน็ต ดำเนินการต่อไหม','ติดตั้งเลย').then(ok=>{ if(ok) go(); }); } else go(); };
+const installTool=id=>{ const s=state.spd; const go=()=>{ s.autoRun=true; s.unavail=''; s.unavailMsg=''; run('tool_install',id); }; if(id==='fastcli'){ confirmBox('ติดตั้ง Node.js และ fast-cli','จะโหลดและติดตั้ง Node.js กับ fast-cli ให้ รวมราว 200 MB ใช้เวลาหลายนาที ต้องมีอินเทอร์เน็ต','ติดตั้งเลย').then(ok=>{ if(ok) go(); }); } else go(); };
 function providerInfo(){
   const s=state.spd, P=SPD_PROV[s.prov]||SPD_PROV.cf;
   const kids=[h('div',null,P.why)];
@@ -849,7 +849,7 @@ function devicesView(){
   const hero=h('div.hero',null,radar(d.scanning?'wifi':'check'),h('div.grow',null,h('h1',null,d.scanning?'กำลังสแกนเครือข่าย…':m?('พบ '+m.n+' อุปกรณ์'+(m.newN?' · ใหม่ '+m.newN+' เครื่อง':'')):'ยังไม่ได้สแกน'),
     h('p.sub',null,d.err||(m?('เครือข่าย '+m.my+' /'+m.pl+(m.first?' · ครั้งแรก: จดทุกเครื่องไว้เป็นเครื่องที่รู้จักแล้ว ครั้งต่อไปเครื่องที่ไม่เคยเห็นจะติดป้าย "ใหม่"':'')):'กดสแกนเพื่อดูว่ามีเครื่องไหนต่อเครือข่ายเดียวกับคุณอยู่')),
     h('div.bar',{style:'margin-top:14px'},btn(d.scanning?'กำลังสแกน…':'สแกนเครือข่าย',()=>{ if(!d.scanning) devScan(); },'primary','refresh'),
-      d.list.length?btn('หาชื่อผู้ผลิต',async()=>{ if(await confirmBox('หาชื่อผู้ผลิต','โปรแกรมจะส่งเฉพาะ 3 ไบต์แรกของ MAC (เช่น AA:BB:CC) ไปที่ api.macvendors.com เพื่อถามชื่อผู้ผลิต ไม่ส่ง IP หรือชื่อเครื่อง ใช้เวลาประมาณ 1 วินาทีต่อชนิด ดำเนินการต่อหรือไม่?','ค้นหา')){ d.vend=true; d.fresh=true; render(); run('dev_vendor'); } },'','globe'):null)));
+      d.list.length?btn('หาชื่อผู้ผลิต',async()=>{ if(await confirmBox('หาชื่อผู้ผลิต','จะส่งเฉพาะ 3 ไบต์แรกของ MAC แต่ละเครื่อง (เช่น AA:BB:CC) ไปที่ api.macvendors.com เพื่อถามชื่อผู้ผลิต ไม่ส่ง IP หรือชื่อเครื่อง ใช้เวลาประมาณ 1 วินาทีต่อเครื่อง','ค้นหา')){ d.vend=true; d.fresh=true; render(); run('dev_vendor'); } },'','globe'):null)));
   const devKind=x=>{
     if(x.me) return 'คอมพิวเตอร์เครื่องนี้';
     if(x.gw) return 'เราท์เตอร์ / โมเด็ม (ตัวกระจายสัญญาณ)';
@@ -1219,7 +1219,7 @@ const VIEWS = {
       btn('เลือกทั้งหมด',()=>{state.picked=new Set(okIds);render()},'small','check'),
       btn('เลือกที่ปลอดภัย',()=>{state.picked=new Set(state.tweaks.filter(t=>t.risk==='ปลอดภัย'&&okIds.includes(t.id)).map(t=>t.id));render()},'small'),
       btn('ล้างการเลือก',()=>{state.picked.clear();render()},'small'),
-      btn('คืนค่าทั้งหมด',async()=>{ if(await confirmBox('คืนค่าทั้งหมด','คืนทุกรายการที่เครื่องนี้รองรับกลับเป็นค่าเริ่มต้นของ Windows แนะนำให้ทำก่อนเริ่มปรับแต่งใหม่ (ไม่กระทบรายการที่ไม่รองรับ)')) run('tw_revert',okIds.join(',')); },'small danger','undo'));
+      btn('คืนค่าทั้งหมด',async()=>{ if(await confirmBox('คืนค่าทั้งหมด','จะคืนทุกรายการที่เครื่องนี้รองรับกลับเป็นค่าเริ่มต้นของ Windows (ไม่กระทบรายการที่ไม่รองรับ) แนะนำให้ทำก่อนเริ่มปรับแต่งใหม่','คืนค่า')) run('tw_revert',okIds.join(',')); },'small danger','undo'));
     out.push(h('div.dock.bar',null,btn('ใช้ที่เลือก',()=>go('tw_apply'),'primary','check'),btn('ยกเลิกที่เลือก',()=>go('tw_revert'),'','undo'),btn('รีเฟรช',()=>run('tw_status'),'','refresh'),label));
     return out;
   },
@@ -1239,7 +1239,7 @@ const VIEWS = {
       recN>0&&h('div.panel'+(recTodo?'.warn':'.good'),{style:'margin-bottom:12px'},h('b',null,recTodo?'พบ '+recTodo+' ตัวเลือกที่ปรับให้ดีขึ้นได้ (จากทั้งหมด '+recN+' ตัวที่โปรแกรมมีคำแนะนำ)':'ตั้งค่าตามคำแนะนำครบแล้ว ('+recN+' ตัวเลือก)'),h('small',{style:'display:block;color:var(--muted)'},'คำแนะนำเน้นลดดีเลย์และความไม่เสถียรของ Wi-Fi/LAN เช่น ปิดโหมดประหยัดพลังงานของการ์ด ลดการสลับ AP และเลือกย่าน 5GHz ปรับทีละตัวด้านล่าง หรือกดปุ่มด้านล่างเพื่อปรับทั้งหมด')),
       noMatch&&h('div.note.info',null,'ตัวเลือกที่โปรแกรมแนะนำไม่ตรงกับไดรเวอร์ของการ์ดนี้ แต่คุณยังปรับตัวเลือกที่การ์ดมีอยู่ทุกตัวได้ด้านล่าง (เปลี่ยนค่าแล้วกด "ตั้งค่า" การ์ดอาจหลุดสั้นๆ)'),
       h('div.bar',null,btn('ตั้งค่าที่แนะนำ',()=>run('drv_rec'),'primary','check',),btn('โหลดใหม่',()=>run('drv_load'),'','refresh'),
-      btn('คืนค่าเริ่มต้น',async()=>{if(await confirmBox('คืนค่าเริ่มต้น','รีเซ็ตทุกตัวเลือกของไดรเวอร์'))run('drv_reset')},'danger','undo'),
+      btn('คืนค่าเริ่มต้น',async()=>{if(await confirmBox('คืนค่าเริ่มต้นของไดรเวอร์','จะรีเซ็ตตัวเลือกของการ์ดเครือข่ายทุกตัวกลับเป็นค่าเริ่มต้นของไดรเวอร์ การ์ดอาจหลุดสั้นๆ ระหว่างปรับ','รีเซ็ต'))run('drv_reset')},'danger','undo'),
       h('input',{type:'text',placeholder:'ค้นหาตัวเลือก…','aria-label':'ค้นหา',value:state.drvFilter,oninput:e=>{state.drvFilter=e.target.value;clearTimeout(VIEWS._t);VIEWS._t=setTimeout(()=>{render();const i=document.querySelector('#view input[type=text]');if(i){i.focus();i.setSelectionRange(i.value.length,i.value.length)}},180)},...(why?offAttrs(why):{})})),
       h('h2',null,'ตัวเลือกของการ์ด ('+state.drivers.length+')'),list];
   },
@@ -1251,7 +1251,7 @@ const VIEWS = {
       {label:'ต่อเอง (ไม่ต่ออัตโนมัติ)',fn:()=>run('prof_manual',n)},
       {label:'ตั้งเป็นเน็ตไม่จำกัด',fn:()=>run('prof_unmetered',n)},
       {label:'ดูรหัสผ่าน',fn:()=>run('prof_key',n)},
-      {label:'ลบเครือข่ายนี้',danger:true,fn:async()=>{if(await confirmBox(n,'ลบเครือข่ายนี้? ต้องใส่รหัสใหม่ถ้าจะเชื่อมต่ออีก'))run('prof_del',n);}}
+      {label:'ลบเครือข่ายนี้',danger:true,fn:async()=>{if(await confirmBox('ลบเครือข่ายนี้','จะลบ '+n+' ออกจากรายการที่บันทึกไว้ ต้องใส่รหัสผ่านใหม่ถ้าจะเชื่อมต่ออีกครั้ง','ลบ'))run('prof_del',n);}}
     ];
     return [watchdogCard(),
       h('div.bar',{style:'margin-top:18px'},btn('รีเฟรช',()=>run('prof_load'),'','refresh'),btn('รีสตาร์ทบริการ WLAN',()=>run('wlansvc'),'','power')),
@@ -1278,7 +1278,7 @@ const VIEWS = {
       h('div.sub',{style:'font-size:13px;margin:4px 0 12px'},'ไม่ได้ทำให้เน็ตเร็วขึ้น ใช้เมื่ออยากให้เครื่องได้ IP เดิมทุกครั้ง โปรแกรมจะตรวจให้ละเอียดก่อน และถ้าตั้งแล้วออกเน็ตไม่ได้จะย้อนกลับเป็นอัตโนมัติให้เอง'),
       h('div.bar',null,input,
         btn('ตรวจละเอียดก่อน',()=>{if(gate())run('ip_precheck',state.ipInput.trim())},'','search'),
-        btn('ตรวจแล้วตั้ง IP นี้',async()=>{if(!gate())return;if(await confirmBox('ตั้ง IP '+state.ipInput.trim(),'โปรแกรมจะตรวจก่อน ถ้าผ่านทุกข้อจึงตั้งค่า และทดสอบออกเน็ต ถ้าไม่ผ่านจะย้อนกลับเป็นอัตโนมัติ'))run('ip_static',state.ipInput.trim())},'primary','check')));
+        btn('ตรวจแล้วตั้ง IP นี้',async()=>{if(!gate())return;if(await confirmBox('ตั้ง IP '+state.ipInput.trim(),'จะตรวจก่อนว่า IP นี้ใช้ได้ไหม ถ้าผ่านทุกข้อจึงตั้งค่าและทดสอบออกเน็ต ถ้าไม่ผ่านจะย้อนกลับเป็น IP เดิมให้อัตโนมัติ','ตั้งค่า'))run('ip_static',state.ipInput.trim())},'primary','check')));
     if(state.rec&&!state.ipInput) state.ipInput=state.rec, input.value=state.rec;
     return [tiles(items),h('h2',null,'เฉพาะกรณีจำเป็น'),fixed,state.rec&&h('small',{style:'display:block;margin-top:8px;color:var(--muted)'},'IP ที่สแกนแนะนำ: '+state.rec),
       resultCard()];
@@ -1356,7 +1356,7 @@ function chkFix(x,again){
   return btn(inst?lb:'แก้ไขตอนนี้: '+lb,async()=>{
     if(a.startsWith('page:')){ goPage(a.slice(5)); return; }
     if(a==='vpn_install'){ send({cmd:'vpn_install'}); return; }
-    if(!inst&&['proxyreset','restartwifi','wlansvc','dns_cf'].includes(a)&&!(await confirmBox(lb,x.title+'\n\n'+x.detail+'\n\nต้องการทำเลยไหม?'))) return;
+    if(!inst&&['proxyreset','restartwifi','wlansvc','dns_cf'].includes(a)&&!(await confirmBox(lb,x.title+'\n\n'+x.detail,lb))) return;
     run(a); if(FIXAUTO.includes(a)) setTimeout(again,a==='adb_install'||a==='fastcli_install'?9000:3500);
   },inst?'small':'small primary',inst?'download':'bolt');
 }
@@ -1374,7 +1374,7 @@ function chkFixAll(L,again){
   const todo=[...new Set(L.filter(x=>x.st!=='ok'&&FIXAUTO.includes(x.act)).map(x=>x.act))];
   if(!todo.length) return null;
   return btn('แก้ไขทั้งหมดที่แก้ได้ ('+todo.length+')',async()=>{
-    if(!(await confirmBox('แก้ไขทั้งหมด','จะทำตามลำดับ: '+todo.map(a=>FIXLBL[a]).join(' → ')+'\n\nการรีเซ็ต Wi-Fi อาจทำให้เน็ตหลุดสั้นๆ ต้องการทำเลยไหม?'))) return;
+    if(!(await confirmBox('แก้ไขทั้งหมด','จะทำตามลำดับนี้: '+todo.map(a=>FIXLBL[a]).join(' → ')+(todo.includes('restartwifi')?'\n\nการรีเซ็ต Wi-Fi อาจทำให้เน็ตหลุดสั้นๆ':''),'แก้ไขทั้งหมด'))) return;
     todo.forEach((a,i)=>setTimeout(()=>run(a),i*6000)); setTimeout(again,todo.length*6000+3000);
   },'primary','bolt');
 }

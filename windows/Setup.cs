@@ -14,7 +14,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("WiFi Booster Pro Setup")]
 [assembly: AssemblyProduct("WiFi Booster Pro")]
-[assembly: AssemblyVersion("5.5.0.0")]
+[assembly: AssemblyVersion("5.5.1.0")]
 
 namespace WiFiBoosterSetup
 {
@@ -102,7 +102,9 @@ namespace WiFiBoosterSetup
             { "กำลังถอน…", "Uninstalling…" },
             { "ถอนไม่สำเร็จ", "Uninstall failed" },
             { "กำลังคัดลอก ", "Copying " },
-            { "กำลังตั้งค่า…", "Configuring…" }
+            { "กำลังตั้งค่า…", "Configuring…" },
+            { "ลองปิดโปรแกรมอื่นที่เปิดอยู่ แล้วกด \"ลองอีกครั้ง\" ถ้ายังไม่ได้ ให้คลิกขวาที่ตัวติดตั้งแล้วเลือก Run as administrator\n\nรายละเอียด: ", "Try closing other open apps, then press \"Try again\". If it still fails, right-click the installer and choose Run as administrator\n\nDetails: " },
+            { "ปิดโปรแกรม WiFi Booster Pro ถ้ายังเปิดอยู่ แล้วลองถอนการติดตั้งอีกครั้งจาก Settings > Apps\n\nรายละเอียด: ", "Close WiFi Booster Pro if it is still open, then try uninstalling again from Settings > Apps\n\nDetails: " }
         };
         static string PrefFile() { return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WiFiBoosterPro", "prefs.txt"); }
         public static void Init()
@@ -870,7 +872,9 @@ namespace WiFiBoosterSetup
             installing = false; finished = true; failed = err != null;
             chk.Bad = failed;
             doneTitle.Text = failed ? L.T("ติดตั้งไม่สำเร็จ") : (update ? L.T("อัปเดตเสร็จแล้ว") : L.T("ติดตั้งเสร็จแล้ว"));
-            doneSub.Text = failed ? err : L.T("WiFi Booster Pro พร้อมใช้งาน\nถ้าอยากถอนการติดตั้ง ทำได้จาก Settings > Apps");
+            doneSub.Text = failed ? L.T("ลองปิดโปรแกรมอื่นที่เปิดอยู่ แล้วกด \"ลองอีกครั้ง\" ถ้ายังไม่ได้ ให้คลิกขวาที่ตัวติดตั้งแล้วเลือก Run as administrator\n\nรายละเอียด: ") + err : L.T("WiFi Booster Pro พร้อมใช้งาน\nถ้าอยากถอนการติดตั้ง ทำได้จาก Settings > Apps");
+            doneSub.Height = failed ? 110 : 52;
+            retry.Location = new Point((retry.Parent.Width - retry.Width) / 2, failed ? 368 : 330);
             tRun.Visible = !failed; retry.Visible = failed;
             Go(4, true); chk.Play();
             if (update && !failed)
@@ -951,7 +955,7 @@ namespace WiFiBoosterSetup
                 {
                     busy = false; chk.Bad = err != null;
                     title.Text = err == null ? L.T("ถอนการติดตั้งเสร็จแล้ว") : L.T("ถอนไม่สำเร็จ");
-                    sub.Text = err == null ? L.T("ขอบคุณที่ใช้ WiFi Booster Pro") : err;
+                    sub.Text = err == null ? L.T("ขอบคุณที่ใช้ WiFi Booster Pro") : L.T("ปิดโปรแกรม WiFi Booster Pro ถ้ายังเปิดอยู่ แล้วลองถอนการติดตั้งอีกครั้งจาก Settings > Apps\n\nรายละเอียด: ") + err;
                     Go(2, true); chk.Play();
                 });
             });

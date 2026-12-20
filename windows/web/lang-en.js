@@ -1686,5 +1686,21 @@ window.__EN={
 "อ่านผลไม่ได้": "Could not read the result",
 "iperf3 วัดดาวน์โหลดไม่สำเร็จ: ": "iperf3 download test failed: ",
 " (ลองเซิร์ฟเวอร์อื่นจากรายการที่ iperf.fr เพราะบางเซิร์ฟเวอร์เต็มหรือปิดอยู่)": " (try another server from the iperf.fr list; some servers are busy or offline)",
-"(คอม)": "(PC)"
+"(คอม)": "(PC)",
+"ลบข้อมูลคุณภาพเน็ตที่บันทึกไว้ทั้งหมดในเครื่องนี้ กู้คืนไม่ได้": "Deletes all saved network quality data on this PC. Cannot be undone",
+"ตอนเชื่อมต่อ VPN สำเร็จ โปรแกรมจะตั้งค่า Windows Firewall ให้บล็อกการออกเน็ตทุกอย่างที่ไม่ผ่านอุโมงค์ VPN และคืนค่าให้เองเมื่อกดตัดการเชื่อมต่อหรือปิดโปรแกรม ถ้าเน็ตหายผิดปกติใช้ปุ่ม \"คืนเน็ตทันที\" ในหน้านี้": "Once the VPN connects, the app sets Windows Firewall to block all traffic that doesn't go through the VPN tunnel, and restores it automatically when you disconnect or close the app. If your internet stops working unexpectedly, use the \"Restore internet now\" button on this page",
+"จะโหลดและติดตั้ง Node.js กับ fast-cli ให้ รวมราว 200 MB ใช้เวลาหลายนาที ต้องมีอินเทอร์เน็ต": "Downloads and installs Node.js and fast-cli, about 200 MB in total. Takes a few minutes and needs an internet connection",
+"จะส่งเฉพาะ 3 ไบต์แรกของ MAC แต่ละเครื่อง (เช่น AA:BB:CC) ไปที่ api.macvendors.com เพื่อถามชื่อผู้ผลิต ไม่ส่ง IP หรือชื่อเครื่อง ใช้เวลาประมาณ 1 วินาทีต่อเครื่อง": "Sends only the first 3 bytes of each device's MAC address (e.g. AA:BB:CC) to api.macvendors.com to look up its maker. No IP address or device name is sent. Takes about 1 second per device",
+"จะคืนทุกรายการที่เครื่องนี้รองรับกลับเป็นค่าเริ่มต้นของ Windows (ไม่กระทบรายการที่ไม่รองรับ) แนะนำให้ทำก่อนเริ่มปรับแต่งใหม่": "Restores every tweak this PC supports back to Windows defaults (tweaks it doesn't support are unaffected). Recommended before starting a new round of tweaks",
+"คืนค่า": "Restore",
+"คืนค่าเริ่มต้นของไดรเวอร์": "Reset driver defaults",
+"จะรีเซ็ตตัวเลือกของการ์ดเครือข่ายทุกตัวกลับเป็นค่าเริ่มต้นของไดรเวอร์ การ์ดอาจหลุดสั้นๆ ระหว่างปรับ": "Resets every option on the network adapter back to the driver's defaults. The adapter may drop briefly while this runs",
+"รีเซ็ต": "Reset",
+"จะลบ": "Removes",
+"ออกจากรายการที่บันทึกไว้ ต้องใส่รหัสผ่านใหม่ถ้าจะเชื่อมต่ออีกครั้ง": " from the saved list. You'll need to re-enter the password to connect again",
+"จะตรวจก่อนว่า IP นี้ใช้ได้ไหม ถ้าผ่านทุกข้อจึงตั้งค่าและทดสอบออกเน็ต ถ้าไม่ผ่านจะย้อนกลับเป็น IP เดิมให้อัตโนมัติ": "Checks whether this IP works first. If every check passes, it sets the IP and tests the internet connection; if not, it automatically reverts to the previous IP",
+"จะทำตามลำดับนี้:": "Runs these in order:",
+"การรีเซ็ต Wi-Fi อาจทำให้เน็ตหลุดสั้นๆ": "Resetting Wi-Fi may disconnect the internet briefly",
+"ไม่มีอะไรทำงานเบื้องหลังอยู่ตอนนี้": "Nothing is running in the background right now",
+"เพิ่มเติม": "More"
 };
