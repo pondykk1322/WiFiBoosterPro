@@ -3461,10 +3461,10 @@ try {
             Log "ตั้ง $a1 เป็นอันดับ 1 แล้วเชื่อมต่อทันที และตั้งเป็นเครือข่ายเป้าหมายให้ระบบต่ออัตโนมัติเลือกตัวนี้เมื่อหลุด"
             Load-Profiles
         }
-        'prof_auto' { Run-Native 'netsh' @('wlan', 'set', 'profileparameter', "name=$a1", 'connectionmode=auto') }
-        'prof_manual' { Run-Native 'netsh' @('wlan', 'set', 'profileparameter', "name=$a1", 'connectionmode=manual') }
-        'prof_unmetered' { Run-Native 'netsh' @('wlan', 'set', 'profileparameter', "name=$a1", 'cost=Unrestricted') }
-        'prof_key'  { $k = (Get-Native 'netsh' @('wlan', 'show', 'profile', "name=$a1", 'key=clear')) | Where-Object { $_ -match 'Key Content' }; if ($k) { Log "รหัสผ่านของ $a1 : $(($k -split ':', 2)[1].Trim())" } else { Log "ℹ ไม่พบรหัสผ่านของ $a1" } }
+        'prof_auto' { Run-Native 'netsh' @('wlan', 'set', 'profileparameter', "name=$a1", 'connectionmode=auto'); Load-Profiles }
+        'prof_manual' { Run-Native 'netsh' @('wlan', 'set', 'profileparameter', "name=$a1", 'connectionmode=manual'); Load-Profiles }
+        'prof_unmetered' { Run-Native 'netsh' @('wlan', 'set', 'profileparameter', "name=$a1", 'cost=Unrestricted'); Load-Profiles }
+        'prof_key'  { $k = (Get-Native 'netsh' @('wlan', 'show', 'profile', "name=$a1", 'key=clear')) | Where-Object { $_ -match 'Key Content' }; if ($k) { Log "รหัสผ่านของ $a1 : $(($k -split ':', 2)[1].Trim())" } else { Log "ℹ ไม่พบรหัสผ่านของ $a1" }; Load-Profiles }
         'prof_del'  { Run-Native 'netsh' @('wlan', 'delete', 'profile', "name=$a1"); Load-Profiles }
         'prof_connect' {
             $a = Need-Wifi
@@ -3472,6 +3472,7 @@ try {
             Set-Content -Path (Join-Path $global:DataRoot 'wifi-target.txt') -Value $a1 -Encoding UTF8
             $r = Run-Native 'netsh' @('wlan', 'connect', "name=$a1", "interface=$($a.Name)")
             Log "เชื่อมต่อ $a1 แล้วตั้งเป็นเครือข่ายเป้าหมายให้ระบบต่ออัตโนมัติเลือกตัวนี้เมื่อหลุด"
+            Load-Profiles
         }
         'wlansvc'   { Restart-WlanSvc }
         'ip_all'    { Set-Ipv4Auto; Check-Ipv4; Scan-Ipv4 }

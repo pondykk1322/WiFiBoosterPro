@@ -1,20 +1,24 @@
 ﻿using System;
+using System.Collections;
 using System.Collections.Generic;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Text;
 using System.IO;
 using System.IO.Compression;
+using System.Net;
 using System.Reflection;
 using System.Text;
 using System.Threading;
+using System.Web.Script.Serialization;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
 [assembly: AssemblyTitle("WiFi Booster Pro Setup")]
 [assembly: AssemblyProduct("WiFi Booster Pro")]
-[assembly: AssemblyVersion("5.5.1.0")]
+[assembly: AssemblyVersion("5.6.0.0")]
 
 namespace WiFiBoosterSetup
 {
@@ -65,6 +69,13 @@ namespace WiFiBoosterSetup
             { "ติดตั้ง Microsoft Edge WebView2", "Install Microsoft Edge WebView2" },
             { "จำเป็น ไม่งั้นโปรแกรมเปิดไม่ได้ (ต้องต่อเน็ต)", "Required, otherwise the app cannot open (internet needed)" },
             { "ใช้พื้นที่ประมาณ 40 MB (รวม OpenVPN และ WebView2 ถ้าเลือก)", "Uses about 40 MB (including OpenVPN and WebView2 if selected)" },
+            { "ต้องต่อเน็ต ตัวติดตั้งจะโหลดไฟล์หลักให้ตอนนี้ (ประมาณ 12 MB รวม OpenVPN และ WebView2 ถ้าเลือก)", "Needs an internet connection — the installer will download the main files now (about 12 MB, plus OpenVPN and WebView2 if selected)" },
+            { "กำลังตรวจรุ่นล่าสุด…", "Checking the latest version…" },
+            { "กำลังดาวน์โหลดไฟล์หลัก…", "Downloading the main files…" },
+            { "ตรวจรุ่นล่าสุดบน GitHub ไม่สำเร็จ (ต้องต่อเน็ตได้ และต้องมี Release บน GitHub แล้ว)\n\nรายละเอียด: ", "Could not check the latest version on GitHub (needs an internet connection, and a Release must already exist on GitHub)\n\nDetails: " },
+            { "อ่านข้อมูล Release จาก GitHub ไม่สำเร็จ\n\nรายละเอียด: ", "Could not read the Release info from GitHub\n\nDetails: " },
+            { "ไม่พบไฟล์ payload.zip แนบอยู่ใน Release ล่าสุดบน GitHub (ต้องอัปโหลดไฟล์นี้แนบไปกับ Release ด้วย)", "The latest GitHub Release has no payload.zip file attached (it must be uploaded together with the Release)" },
+            { "ดาวน์โหลดไฟล์หลักไม่สำเร็จ ตรวจว่าต่อเน็ตอยู่ แล้วกด \"ลองอีกครั้ง\"\n\nรายละเอียด: ", "Downloading the main files failed. Check your internet connection, then press \"Try again\"\n\nDetails: " },
             { "กำลังอัปเดต", "Updating" },
             { "กำลังติดตั้ง", "Installing" },
             { "โปรดรอสักครู่ อย่าปิดหน้าต่างนี้", "Please wait. Do not close this window" },
@@ -379,6 +390,49 @@ namespace WiFiBoosterSetup
         }
     }
 
+    // ---------- ตารางจุดไล่แสง (โชว์ตอนดาวน์โหลด/ติดตั้ง) ----------
+    class DotGrid : Control
+    {
+        const int Cols = 13, Rows = 5;
+        readonly float[,] b = new float[Cols, Rows];
+        readonly Random rnd = new Random();
+        readonly System.Windows.Forms.Timer t = new System.Windows.Forms.Timer();
+        public DotGrid()
+        {
+            SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw, true);
+            Size = new Size(480, 96);
+            t.Interval = 90; t.Tick += delegate { Step(); Invalidate(); };
+        }
+        public void Play() { t.Start(); }
+        public void Stop2() { t.Stop(); }
+        void Step()
+        {
+            for (int x = 0; x < Cols; x++) for (int y = 0; y < Rows; y++) b[x, y] = Math.Max(0f, b[x, y] - 0.16f);
+            int n = rnd.Next(2, 5);
+            for (int i = 0; i < n; i++) b[rnd.Next(Cols), rnd.Next(Rows)] = 1f;
+        }
+        protected override void Dispose(bool d) { if (d) t.Dispose(); base.Dispose(d); }
+        protected override void OnPaint(PaintEventArgs e)
+        {
+            Graphics g = e.Graphics; UI.Quality(g);
+            g.Clear(Parent != null ? Parent.BackColor : Color.White);
+            float cw = (float)Width / Cols, ch = (float)Height / Rows, r = Math.Min(cw, ch) * 0.24f;
+            for (int x = 0; x < Cols; x++)
+            {
+                for (int y = 0; y < Rows; y++)
+                {
+                    float cx = cw * (x + 0.5f), cy = ch * (y + 0.5f), k = b[x, y];
+                    if (k > 0.45f)
+                    {
+                        float gr = r * 2.6f;
+                        using (SolidBrush gb = new SolidBrush(Color.FromArgb((int)(70 * (k - 0.45f) / 0.55f), UI.Cyan))) g.FillEllipse(gb, cx - gr, cy - gr, gr * 2, gr * 2);
+                    }
+                    using (SolidBrush db = new SolidBrush(UI.Mix(Color.FromArgb(42, UI.Blue), UI.Cyan, k))) g.FillEllipse(db, cx - r, cy - r, r * 2, r * 2);
+                }
+            }
+        }
+    }
+
     // ---------- ไอคอนติ๊กถูกแบบวาดทีละเส้น ----------
     class CheckAnim : Control
     {
@@ -570,7 +624,7 @@ namespace WiFiBoosterSetup
 
     class InstallForm : Wizard
     {
-        TextBox dir; Toggle tDesk, tStart, tVpn, tWv, tRun, tAgree; FBar bar2; Label pct, status, doneTitle, doneSub, optNote; CheckAnim chk; RBtn retry;
+        TextBox dir; Toggle tDesk, tStart, tVpn, tWv, tRun, tAgree; FBar bar2; Label pct, status, dlinfo, doneTitle, doneSub, optNote; CheckAnim chk; DotGrid dots; RBtn retry;
         string path; bool update; bool installing, finished, failed; float shownPct; int targetPct; System.Windows.Forms.Timer pt = new System.Windows.Forms.Timer();
         bool hasWv, hasVpn, x64; int startPage;
 
@@ -677,16 +731,18 @@ namespace WiFiBoosterSetup
             tVpn = new Toggle(L.T("ติดตั้ง OpenVPN 2.7.10"), hasVpn ? L.T("ตรวจพบในเครื่องแล้ว ไม่จำเป็นต้องติดซ้ำ") : (x64 ? L.T("ใช้กับฟีเจอร์ VPN (มีหน้าต่างขออนุญาต)") : L.T("ใช้ได้เฉพาะ Windows 64-bit (x64)")), !hasVpn && x64) { Location = new Point(32, 324), Enabled = x64 };
             tWv = new Toggle(L.T("ติดตั้ง Microsoft Edge WebView2"), hasWv ? L.T("ตรวจพบในเครื่องแล้ว ไม่จำเป็นต้องติดซ้ำ") : L.T("จำเป็น ไม่งั้นโปรแกรมเปิดไม่ได้ (ต้องต่อเน็ต)"), !hasWv) { Location = new Point(32, 382) };
             p.Controls.AddRange(new Control[] { tDesk, tStart, tVpn, tWv });
-            optNote = Lbl(p, L.T("ใช้พื้นที่ประมาณ 40 MB (รวม OpenVPN และ WebView2 ถ้าเลือก)"), 34, 440, 470, 22, 9f, false, UI.Muted);
+            optNote = Lbl(p, L.T("ต้องต่อเน็ต ตัวติดตั้งจะโหลดไฟล์หลักให้ตอนนี้ (ประมาณ 12 MB รวม OpenVPN และ WebView2 ถ้าเลือก)"), 34, 440, 470, 22, 9f, false, UI.Muted);
         }
 
         void BuildInstall()
         {
             Panel p = NewPage();
             Head(p, update ? L.T("กำลังอัปเดต") : L.T("กำลังติดตั้ง"), L.T("โปรดรอสักครู่ อย่าปิดหน้าต่างนี้"));
-            pct = Lbl(p, "0%", 0, 130, p.Width, 120, 44f, true, UI.Ink); pct.TextAlign = ContentAlignment.MiddleCenter;
-            bar2 = new FBar { Location = new Point(32, 262), Size = new Size(476, 14) }; p.Controls.Add(bar2);
-            status = Lbl(p, L.T("เตรียมการ…"), 32, 292, 476, 26, 10f, false, UI.Muted); status.TextAlign = ContentAlignment.MiddleCenter;
+            pct = Lbl(p, "0%", 0, 108, p.Width, 56, 30f, true, UI.Ink); pct.TextAlign = ContentAlignment.MiddleCenter;
+            dots = new DotGrid { Location = new Point((p.Width - 480) / 2, 170) }; p.Controls.Add(dots);
+            dlinfo = Lbl(p, "", 32, 270, 476, 20, 9f, false, UI.Muted); dlinfo.TextAlign = ContentAlignment.MiddleCenter;
+            bar2 = new FBar { Location = new Point(32, 296), Size = new Size(476, 14) }; p.Controls.Add(bar2);
+            status = Lbl(p, L.T("เตรียมการ…"), 32, 326, 476, 26, 10f, false, UI.Muted); status.TextAlign = ContentAlignment.MiddleCenter;
         }
 
         void BuildDone()
@@ -717,7 +773,8 @@ namespace WiFiBoosterSetup
             if (i == 0) { next.Text = L.T("ถัดไป"); next.Enabled = true; }
             if (i == 1) { next.Text = L.T("ถัดไป"); next.Enabled = tAgree.Checked; }
             if (i == 2) { next.Text = L.T("ติดตั้ง"); next.Enabled = true; }
-            if (i == 3) { next.Text = L.T("กำลังติดตั้ง…"); next.Enabled = false; back.Visible = false; }
+            if (i == 3) { next.Text = L.T("กำลังติดตั้ง…"); next.Enabled = false; back.Visible = false; dots.Play(); }
+            else dots.Stop2();
             if (i == 4) { next.Text = failed ? L.T("ปิด") : L.T("เสร็จสิ้น"); next.Enabled = true; }
         }
 
@@ -796,25 +853,99 @@ namespace WiFiBoosterSetup
             return false;
         }
 
+        const string Repo = "pondykk1322/WiFiBoosterPro";
+
+        // หาลิงก์ดาวน์โหลดไฟล์หลัก (payload.zip) จาก Release ล่าสุดบน GitHub
+        static string PayloadUrl()
+        {
+            string json;
+            using (WebClient wc = new WebClient())
+            {
+                wc.Headers.Add("User-Agent", "WiFiBoosterPro-Setup");
+                wc.Headers.Add("Accept", "application/vnd.github+json");
+                try { json = wc.DownloadString("https://api.github.com/repos/" + Repo + "/releases/latest"); }
+                catch (Exception ex) { throw new Exception(L.T("ตรวจรุ่นล่าสุดบน GitHub ไม่สำเร็จ (ต้องต่อเน็ตได้ และต้องมี Release บน GitHub แล้ว)\n\nรายละเอียด: ") + ex.Message); }
+            }
+            Dictionary<string, object> r;
+            try { r = new JavaScriptSerializer { MaxJsonLength = int.MaxValue }.Deserialize<Dictionary<string, object>>(json); }
+            catch (Exception ex) { throw new Exception(L.T("อ่านข้อมูล Release จาก GitHub ไม่สำเร็จ\n\nรายละเอียด: ") + ex.Message); }
+            object assetsObj;
+            if (r != null && r.TryGetValue("assets", out assetsObj))
+            {
+                IEnumerable assets = assetsObj as IEnumerable;
+                if (assets != null)
+                {
+                    foreach (object ao in assets)
+                    {
+                        Dictionary<string, object> a = ao as Dictionary<string, object>;
+                        object nameObj, urlObj;
+                        if (a != null && a.TryGetValue("name", out nameObj) && Convert.ToString(nameObj) == "payload.zip" && a.TryGetValue("browser_download_url", out urlObj))
+                            return Convert.ToString(urlObj);
+                    }
+                }
+            }
+            throw new Exception(L.T("ไม่พบไฟล์ payload.zip แนบอยู่ใน Release ล่าสุดบน GitHub (ต้องอัปโหลดไฟล์นี้แนบไปกับ Release ด้วย)"));
+        }
+
+        void DownloadPayload(string destFile)
+        {
+            Ui(delegate { dlinfo.Text = ""; });
+            Set(L.T("กำลังตรวจรุ่นล่าสุด…"), 2);
+            string url = PayloadUrl();
+            try { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12; } catch (Exception) { }
+            Set(L.T("กำลังดาวน์โหลดไฟล์หลัก…"), 5);
+            using (WebClient wc = new WebClient())
+            {
+                wc.Headers.Add("User-Agent", "WiFiBoosterPro-Setup");
+                DateTime lastT = DateTime.Now; long lastBytes = 0;
+                wc.DownloadProgressChanged += delegate (object s, DownloadProgressChangedEventArgs e)
+                {
+                    DateTime now = DateTime.Now; double secs = (now - lastT).TotalSeconds; double mbps = -1;
+                    if (secs > 0.3) { mbps = (e.BytesReceived - lastBytes) / secs / 125000.0; lastBytes = e.BytesReceived; lastT = now; }
+                    double gotMb = e.BytesReceived / 1048576.0;
+                    string txt = gotMb.ToString("0.0") + " MB" + (e.TotalBytesToReceive > 0 ? " / " + (e.TotalBytesToReceive / 1048576.0).ToString("0.0") + " MB" : "") + (mbps >= 0.05 ? "  ·  " + mbps.ToString("0.0") + " Mbps" : "");
+                    Ui(delegate { dlinfo.Text = txt; });
+                    Set(L.T("กำลังดาวน์โหลดไฟล์หลัก…"), 5 + (e.ProgressPercentage > 0 ? e.ProgressPercentage * 50 / 100 : 0));
+                };
+                ManualResetEvent done = new ManualResetEvent(false);
+                Exception err = null;
+                wc.DownloadFileCompleted += delegate (object s, AsyncCompletedEventArgs e) { if (e.Error != null) err = e.Error; done.Set(); };
+                wc.DownloadFileAsync(new Uri(url), destFile);
+                done.WaitOne();
+                if (err != null)
+                {
+                    Exception root = err.InnerException ?? err;
+                    throw new Exception(L.T("ดาวน์โหลดไฟล์หลักไม่สำเร็จ ตรวจว่าต่อเน็ตอยู่ แล้วกด \"ลองอีกครั้ง\"\n\nรายละเอียด: ") + root.Message);
+                }
+            }
+            Ui(delegate { dlinfo.Text = ""; });
+        }
+
         void Install(bool desk, bool start, bool vpn, bool wv)
         {
             Directory.CreateDirectory(path);
             string root = Path.GetFullPath(path + Path.DirectorySeparatorChar);
-            using (Stream s = Assembly.GetExecutingAssembly().GetManifestResourceStream("payload.zip"))
-            using (ZipArchive z = new ZipArchive(s, ZipArchiveMode.Read))
+            string zipPath = Path.Combine(Path.GetTempPath(), "wbp-payload-" + Environment.TickCount + ".zip");
+            try
             {
-                int n = 0, total = z.Entries.Count;
-                foreach (ZipArchiveEntry e in z.Entries)
+                DownloadPayload(zipPath);
+                using (FileStream s = File.OpenRead(zipPath))
+                using (ZipArchive z = new ZipArchive(s, ZipArchiveMode.Read))
                 {
-                    n++;
-                    string dest = Path.GetFullPath(Path.Combine(path, e.FullName));
-                    if (!dest.StartsWith(root, StringComparison.OrdinalIgnoreCase)) continue; // กันไฟล์ที่พยายามออกนอกโฟลเดอร์
-                    if (e.FullName.EndsWith("/")) { Directory.CreateDirectory(dest); continue; }
-                    Directory.CreateDirectory(Path.GetDirectoryName(dest));
-                    Set(L.T("กำลังคัดลอก ") + e.Name, 4 + 76 * n / total);
-                    ExtractSafe(e, dest);
+                    int n = 0, total = z.Entries.Count;
+                    foreach (ZipArchiveEntry e in z.Entries)
+                    {
+                        n++;
+                        string dest = Path.GetFullPath(Path.Combine(path, e.FullName));
+                        if (!dest.StartsWith(root, StringComparison.OrdinalIgnoreCase)) continue; // กันไฟล์ที่พยายามออกนอกโฟลเดอร์
+                        if (e.FullName.EndsWith("/")) { Directory.CreateDirectory(dest); continue; }
+                        Directory.CreateDirectory(Path.GetDirectoryName(dest));
+                        Set(L.T("กำลังคัดลอก ") + e.Name, 56 + 24 * n / total);
+                        ExtractSafe(e, dest);
+                    }
                 }
             }
+            finally { try { File.Delete(zipPath); } catch (Exception) { } }
             Set(L.T("กำลังตั้งค่า…"), 82); L.Save();
             string exe = Path.Combine(path, Program.App + ".exe"), un = Path.Combine(path, "Uninstall.exe");
             // ตัวถอนอาจกำลังทำงานอยู่ (ติดตั้งทับ) จึงข้ามถ้าเขียนทับไม่ได้ ไม่ให้การติดตั้งล้มเพราะเรื่องนี้

@@ -41,7 +41,7 @@ const PAGES = [
   ['settings','gear','ตั้งค่า','ธีม การทำงานเบื้องหลัง และข้อมูลโปรแกรม']
 ];
 const NAVGROUPS = [['network','เครือข่าย','globe',['dns','vpn','ipv4','profiles','lan','devices']],['tune','ปรับแต่ง','sliders',['tweaks','driver','traffic']],['check','ตรวจสอบ','gauge',['health','diag','speed','bloat','quality']],['sys','เครื่องมือ','tool',['phone','tools']]];
-const APPVER=(window.__prefs&&window.__prefs.ver)||'5.5.1';
+const APPVER=(window.__prefs&&window.__prefs.ver)||'5.6.0';
 const NAVTOP=['quick'], NAVLAST=['settings'];
 let navOpen=(()=>{ try{ return new Set(JSON.parse(localStorage.getItem('wb_nav')||'null')||['network']); }catch(e){ return new Set(['network']); } })();
 function navSave(){ try{ localStorage.setItem('wb_nav',JSON.stringify([...navOpen])); }catch(e){} }
@@ -106,7 +106,7 @@ function run(action,a1,a2){
   if(state.busy){ state.queue.push([action,a1,a2]); return; }
   state.busy=true; state.current=action; state.failed=false; state.steps=[]; state.res=null;
   if(action.startsWith('drv_')) state.drivers=[];
-  if(['prof_load','prof_top','prof_del'].includes(action)) state.profiles=[];
+  if(['prof_load','prof_top','prof_del','prof_auto','prof_manual','prof_unmetered','prof_key','prof_connect'].includes(action)) state.profiles=[];
   if(action==='tweaks'){ state.tweaks=[]; state.support={}; }
   if(action==='game_list') state.games=[];
   if(action==='drv_load') state.drvRec={};
