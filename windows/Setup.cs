@@ -18,7 +18,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("WiFi Booster Pro Setup")]
 [assembly: AssemblyProduct("WiFi Booster Pro")]
-[assembly: AssemblyVersion("5.6.0.0")]
+[assembly: AssemblyVersion("5.6.1.0")]
 
 namespace WiFiBoosterSetup
 {
@@ -858,6 +858,7 @@ namespace WiFiBoosterSetup
         // หาลิงก์ดาวน์โหลดไฟล์หลัก (payload.zip) จาก Release ล่าสุดบน GitHub
         static string PayloadUrl()
         {
+            try { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12; } catch (Exception) { }
             string json;
             using (WebClient wc = new WebClient())
             {
@@ -892,7 +893,6 @@ namespace WiFiBoosterSetup
             Ui(delegate { dlinfo.Text = ""; });
             Set(L.T("กำลังตรวจรุ่นล่าสุด…"), 2);
             string url = PayloadUrl();
-            try { ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12; } catch (Exception) { }
             Set(L.T("กำลังดาวน์โหลดไฟล์หลัก…"), 5);
             using (WebClient wc = new WebClient())
             {
