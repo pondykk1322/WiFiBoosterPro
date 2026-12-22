@@ -15,7 +15,9 @@ const ICONS = {
   apps:'M4 4h6v6H4zM14 4h6v6h-6zM4 14h6v6H4zM14 14h6v6h-6z', gear:'M12 8.500a3.500 3.500 0 1 0 0 7 3.500 3.500 0 0 0 0-7M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M19 5l-2 2M7 17l-2 2',
   phone:'M8 2h8a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1H8a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1M11 18h2',
   file:'M6 3h8l5 5v13H6zM14 3v5h5', power:'M12 3v9M7 6a8 8 0 1 0 10 0', copy:'M9 9h11v11H9zM5 15H4V4h11v1', list:'M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01',
-  more:'M12 5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3M12 10.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3M12 16a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3'
+  more:'M12 5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3M12 10.5a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3M12 16a1.5 1.5 0 1 0 0 3 1.5 1.5 0 0 0 0-3',
+  image:'M4 4h16v16H4zM4 16l5-5 4 4 3-3 4 4M9 10a1.5 1.5 0 1 0 0-3 1.5 1.5 0 0 0 0 3',
+  mouse:'M12 3a6 6 0 0 0-6 6v6a6 6 0 0 0 12 0V9a6 6 0 0 0-6-6zM12 6v4'
 };
 function icon(name){
   const ns='http://www.w3.org/2000/svg', s=document.createElementNS(ns,'svg'), p=document.createElementNS(ns,'path');
@@ -84,7 +86,7 @@ document.addEventListener('pointermove',e=>{
 function getTheme(){
   let t=(window.__prefs&&window.__prefs.theme)||null;
   if(!t){ try{ t=localStorage.getItem('theme'); }catch(e){} }
-  if(t==='light'||t==='dark') return t;
+  if(t) return t;
   return (window.matchMedia&&matchMedia('(prefers-color-scheme: light)').matches)?'light':'dark';
 }
 function setTheme(t){

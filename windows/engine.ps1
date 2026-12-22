@@ -1935,6 +1935,21 @@ function Need-Wifi {
     return $a
 }
 
+# รอให้การ์ดกลับมาเชื่อมต่อก่อนค่อยทำงานต่อ (ใช้กับหน้า IPv4 เพราะงานพวกนี้ต้องมีการเชื่อมต่ออยู่ก่อนถึงจะมี IP ให้ตรวจ/ตั้งได้)
+# ถ้าไม่มีสัญญาณอยู่แล้วตั้งแต่แรก (ไม่ใช่เพิ่งหลุด) จะไม่รอค้างนาน ปล่อยให้ฟังก์ชันถัดไปตัดสินใจเอง (ส่วนใหญ่จะข้ามอย่างสุภาพ)
+function Wait-WifiLink($sec = 20) {
+    $a = Need-Wifi
+    if ($a.Status -eq 'Up') { return $a }
+    $wd = if (Test-IsLan $a) { 'LAN' } else { 'Wi-Fi' }
+    Log "… $wd ยังไม่เชื่อมต่ออยู่ตอนนี้ กำลังรอเชื่อมต่อก่อน (ไม่เกิน $sec วินาที)"
+    for ($i = 0; $i -lt $sec; $i++) {
+        Start-Sleep -Seconds 1
+        $a = Get-TargetAdapter
+        if ($a -and $a.Status -eq 'Up') { Log "✔ เชื่อมต่อ $wd กลับมาแล้ว กำลังทำต่อ"; return $a }
+    }
+    return Need-Wifi
+}
+
 function Get-IfaceKey {
     $a = Need-Wifi
     return "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$($a.InterfaceGuid)"
@@ -3412,7 +3427,7 @@ try {
         'hist_clear' { Remove-Item -Path $global:HistFile -ErrorAction SilentlyContinue; Log '✔ ล้างประวัติแล้ว' }
         'game_list' { List-Games }
         'game_ping' { Ping-Game $a1 }
-        'ip_precheck' { $global:RecIp = $a1; [void](Precheck-Ip $a1) }
+        'ip_precheck' { [void](Wait-WifiLink); $global:RecIp = $a1; [void](Precheck-Ip $a1) }
         'phone_status'  { [void](Phone-Status $false) }
         'phone_install' { Phone-Install }
         'phone_grant'   { Phone-Grant }
@@ -3475,11 +3490,11 @@ try {
             Load-Profiles
         }
         'wlansvc'   { Restart-WlanSvc }
-        'ip_all'    { Set-Ipv4Auto; Check-Ipv4; Scan-Ipv4 }
-        'ip_check'  { Check-Ipv4 }
-        'ip_scan'   { Scan-Ipv4 }
-        'ip_static' { $c = Get-Ipv4Ctx; if (-not $c.Ip) { throw 'ยังไม่มี IPv4' }; $global:RecIp = $a1; $global:RecPrefix = $c.Ip.PrefixLength; Apply-StaticRec }
-        'ip_auto'   { Set-Ipv4Auto; Check-Ipv4 }
+        'ip_all'    { [void](Wait-WifiLink); Set-Ipv4Auto; Check-Ipv4; Scan-Ipv4 }
+        'ip_check'  { [void](Wait-WifiLink); Check-Ipv4 }
+        'ip_scan'   { [void](Wait-WifiLink); Scan-Ipv4 }
+        'ip_static' { [void](Wait-WifiLink); $c = Get-Ipv4Ctx; if (-not $c.Ip) { throw 'ยังไม่มี IPv4' }; $global:RecIp = $a1; $global:RecPrefix = $c.Ip.PrefixLength; Apply-StaticRec }
+        'ip_auto'   { [void](Wait-WifiLink); Set-Ipv4Auto; Check-Ipv4 }
         'conn'      { Show-Conn }
         'channels'  { Scan-Channels }
         'ping'      { Test-Ping }

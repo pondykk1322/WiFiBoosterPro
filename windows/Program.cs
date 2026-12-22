@@ -17,7 +17,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: AssemblyTitle("WiFi Booster Pro")]
 [assembly: AssemblyProduct("WiFi Booster Pro")]
-[assembly: AssemblyVersion("5.6.1.0")]
+[assembly: AssemblyVersion("5.7.0.0")]
 
 namespace WiFiBooster
 {
@@ -306,6 +306,34 @@ namespace WiFiBooster
             }
         }
 
+        // พื้นหลังแอปแบบรูปภาพ/GIF ที่ผู้ใช้เลือกเอง (ตั้งค่า > รูปลักษณ์ > พื้นหลัง)
+        // เก็บเป็นไฟล์จริงในโฟลเดอร์ข้อมูลของโปรแกรม ไม่ใช่ pref ข้อความ เพราะรูปภาพใหญ่เกินขีดจำกัดของ SetPref
+        void SetBgImage(Dictionary<string, object> m)
+        {
+            try
+            {
+                string ext = m.ContainsKey("ext") ? Convert.ToString(m["ext"]) : "";
+                string b64 = m.ContainsKey("val") ? Convert.ToString(m["val"]) : "";
+                if (!Regex.IsMatch(ext, "^(png|jpg|jpeg|gif|webp)$")) { Send("line", "✘ ไม่รองรับไฟล์รูปภาพชนิดนี้"); return; }
+                if (string.IsNullOrEmpty(b64) || b64.Length > 16000000) { Send("line", "✘ ไฟล์รูปใหญ่เกินไป (ไม่เกิน 12 MB)"); return; }
+                byte[] bytes;
+                try { bytes = Convert.FromBase64String(b64); } catch (Exception) { Send("line", "✘ อ่านไฟล์รูปไม่สำเร็จ"); return; }
+                Directory.CreateDirectory(DataDir());
+                foreach (string f in Directory.GetFiles(DataDir(), "background.*")) { try { File.Delete(f); } catch (Exception) { } }
+                File.WriteAllBytes(Path.Combine(DataDir(), "background." + ext), bytes);
+                SetPref("bg.ext", ext);
+                SetPref("bg.on", "1");
+                Post("bg", ext, true);
+            }
+            catch (Exception ex) { Send("line", "✘ ตั้งพื้นหลังไม่สำเร็จ: " + ex.Message); }
+        }
+        void ClearBgImage()
+        {
+            try { foreach (string f in Directory.GetFiles(DataDir(), "background.*")) { try { File.Delete(f); } catch (Exception) { } } } catch (Exception) { }
+            SetPref("bg.on", "0");
+            Post("bg", "", true);
+        }
+
         bool BgAlive()
         {
             lock (wdLock)
@@ -470,6 +498,7 @@ namespace WiFiBooster
             Dictionary<string, string> pd = ReadPrefs();
             if (Portable()) pd["portable"] = "1";
             pd["ver"] = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version.ToString(3);
+            pd["bg.dir"] = DataDir().Replace("\\", "/");
             string prefs = new JavaScriptSerializer().Serialize(pd).Replace("<", "\\u003c");
             return Resource("index.html")
                 .Replace("<link rel=\"stylesheet\" href=\"ui.css\">", "<script>window.__prefs=" + prefs + ";</script><style>" + Resource("ui.css") + "</style>")
@@ -576,6 +605,8 @@ namespace WiFiBooster
                 if (cmd == "vpn_stop") { StopBg("vpn"); return; }
                 if (cmd == "wd_stop") { StopBg("wd"); return; }
                 if (cmd == "pref") { SetPref(m.ContainsKey("key") ? (string)m["key"] : null, m.ContainsKey("val") ? (string)m["val"] : null); return; }
+                if (cmd == "bg_set") { SetBgImage(m); return; }
+                if (cmd == "bg_clear") { ClearBgImage(); return; }
                 if (cmd == "autostart") { Autostart(m.ContainsKey("a1") ? (string)m["a1"] : "query"); return; }
                 if (cmd == "mon_start") { StartBg("mon", "mon_run", m.ContainsKey("a1") ? (string)m["a1"] : "30"); return; }
                 if (cmd == "mon_stop") { StopBg("mon"); return; }

@@ -12,6 +12,22 @@
   --nav:#e9eefa;--soft:#14203a0d;--toast:#ffffff;--switch:#c3cde3;--meterbg:#14203a14;--log:#27365a;--hero:#dfe9ff;--herob:#b3c6f2;--shade:#14203a66;--on-note:#7a4b07;--on-info:#27449c;--icoc:#3f6df0;
   color-scheme:light;
 }
+/* ===== ธีมเพิ่มเติม (เลือกได้ที่ ตั้งค่า > รูปลักษณ์ > ธีม) ===== */
+:root[data-theme=dracula]{--bg:#282a36;--panel:#343746;--panel2:#3b3e52;--line:#4d5066;--text:#f8f8f2;--muted:#9aa0b5;--blue:#bd93f9;--cyan:#8be9fd;--ok:#50fa7b;--warn:#f1fa8c;--bad:#ff5555;--grad:linear-gradient(120deg,#bd93f9,#ff79c6);--nav:#21222c;--toast:#343746;--switch:#44475a;--meterbg:#ffffff14;--hero:#3b2f55;--herob:#6655a0;--icoc:#bd93f9}
+:root[data-theme=nord]{--bg:#2e3440;--panel:#3b4252;--panel2:#434c5e;--line:#4c566a;--text:#eceff4;--muted:#a7b0c0;--blue:#88c0d0;--cyan:#8fbcbb;--ok:#a3be8c;--warn:#ebcb8b;--bad:#bf616a;--grad:linear-gradient(120deg,#5e81ac,#88c0d0);--nav:#262b36;--toast:#3b4252;--switch:#4c566a;--meterbg:#ffffff14;--hero:#3b4f63;--herob:#5e81ac;--icoc:#88c0d0}
+:root[data-theme=gruvbox]{--bg:#282828;--panel:#3c3836;--panel2:#504945;--line:#665c54;--text:#ebdbb2;--muted:#a89984;--blue:#83a598;--cyan:#8ec07c;--ok:#b8bb26;--warn:#fabd2f;--bad:#fb4934;--grad:linear-gradient(120deg,#d79921,#fe8019);--nav:#1d2021;--toast:#3c3836;--switch:#504945;--meterbg:#ffffff14;--hero:#4a3f2f;--herob:#d79921;--icoc:#fabd2f}
+:root[data-theme=tokyonight]{--bg:#1a1b26;--panel:#24283b;--panel2:#2f334d;--line:#3b4261;--text:#c0caf5;--muted:#787c99;--blue:#7aa2f7;--cyan:#7dcfff;--ok:#9ece6a;--warn:#e0af68;--bad:#f7768e;--grad:linear-gradient(120deg,#7aa2f7,#bb9af7);--nav:#14151f;--toast:#24283b;--switch:#3b4261;--meterbg:#ffffff14;--hero:#283457;--herob:#5169a8;--icoc:#7aa2f7}
+:root[data-theme=catmocha]{--bg:#1e1e2e;--panel:#292c3c;--panel2:#313244;--line:#45475a;--text:#cdd6f4;--muted:#a6adc8;--blue:#89b4fa;--cyan:#94e2d5;--ok:#a6e3a1;--warn:#f9e2af;--bad:#f38ba8;--grad:linear-gradient(120deg,#89b4fa,#cba6f7);--nav:#181825;--toast:#292c3c;--switch:#45475a;--meterbg:#ffffff14;--hero:#333457;--herob:#6c7bb0;--icoc:#89b4fa}
+:root[data-theme=catlatte]{--bg:#eff1f5;--panel:#ffffff;--panel2:#e6e9ef;--line:#ccd0da;--text:#4c4f69;--muted:#6c6f85;--blue:#1e66f5;--cyan:#04a5e5;--ok:#40a02b;--warn:#df8e1d;--bad:#d20f39;--grad:linear-gradient(120deg,#1e66f5,#7287fd);--nav:#e6e9ef;--toast:#ffffff;--switch:#ccd0da;--meterbg:#4c4f6914;--hero:#dde3fb;--herob:#b3c3f7;--icoc:#1e66f5;color-scheme:light}
+:root[data-theme=everforest]{--bg:#2b3339;--panel:#323c41;--panel2:#3a454a;--line:#4a555b;--text:#d3c6aa;--muted:#9da9a0;--blue:#7fbbb3;--cyan:#83c092;--ok:#a7c080;--warn:#dbbc7f;--bad:#e67e80;--grad:linear-gradient(120deg,#7fbbb3,#83c092);--nav:#232a2e;--toast:#323c41;--switch:#4a555b;--meterbg:#ffffff14;--hero:#3a4b48;--herob:#7fbbb3;--icoc:#83c092}
+:root[data-theme=kanagawa]{--bg:#1f1f28;--panel:#2a2a37;--panel2:#363646;--line:#54546d;--text:#dcd7ba;--muted:#9699a3;--blue:#7e9cd8;--cyan:#6a9589;--ok:#98bb6c;--warn:#e6c384;--bad:#e46876;--grad:linear-gradient(120deg,#7e9cd8,#957fb8);--nav:#16161d;--toast:#2a2a37;--switch:#54546d;--meterbg:#ffffff14;--hero:#2f3254;--herob:#7e9cd8;--icoc:#7e9cd8}
+:root[data-theme=rosepine]{--bg:#191724;--panel:#1f1d2e;--panel2:#26233a;--line:#403d52;--text:#e0def4;--muted:#908caa;--blue:#9ccfd8;--cyan:#c4a7e7;--ok:#9ccfd8;--warn:#f6c177;--bad:#eb6f92;--grad:linear-gradient(120deg,#c4a7e7,#ebbcba);--nav:#121019;--toast:#1f1d2e;--switch:#403d52;--meterbg:#ffffff14;--hero:#332e4d;--herob:#c4a7e7;--icoc:#c4a7e7}
+:root[data-theme=nebula]{--bg:#11132a;--panel:#181c3a;--panel2:#202650;--line:#30386b;--text:#e7ebff;--muted:#93a1c4;--blue:#8e6bff;--cyan:#4ad2ff;--ok:#43d69a;--warn:#f5b84b;--bad:#f4737a;--grad:linear-gradient(120deg,#8e6bff,#4ad2ff);--nav:#0c0e20;--toast:#202650;--switch:#30386b;--meterbg:#ffffff14;--hero:#272c5e;--herob:#4f3fa8;--icoc:#8e6bff}
+:root[data-theme=ember]{--bg:#1c1210;--panel:#271a16;--panel2:#33211b;--line:#4a2d23;--text:#ffe9df;--muted:#c9a393;--blue:#ff8a5c;--cyan:#ffb648;--ok:#7fd99a;--warn:#ffcf6b;--bad:#ff5c5c;--grad:linear-gradient(120deg,#ff6a3d,#ffb648);--nav:#150d0b;--toast:#33211b;--switch:#4a2d23;--meterbg:#ffffff14;--hero:#4a2a1e;--herob:#ff6a3d;--icoc:#ff8a5c}
+:root[data-theme=lagoon]{--bg:#0a1d20;--panel:#0f2a2d;--panel2:#15383c;--line:#1f4e52;--text:#dff7f5;--muted:#86b4b1;--blue:#2fd0c0;--cyan:#58e0d6;--ok:#43d69a;--warn:#f5b84b;--bad:#f4737a;--grad:linear-gradient(120deg,#2fd0c0,#58e0d6);--nav:#071618;--toast:#15383c;--switch:#1f4e52;--meterbg:#ffffff14;--hero:#17403f;--herob:#2fd0c0;--icoc:#2fd0c0}
+:root[data-theme=midnight]{--bg:#05070f;--panel:#0b0f1d;--panel2:#10172b;--line:#1c2740;--text:#e7ecff;--muted:#7e8cb5;--blue:#4c7dff;--cyan:#35d0e0;--ok:#43d69a;--warn:#f5b84b;--bad:#f4737a;--grad:linear-gradient(120deg,#4c7dff,#2fb8dc);--nav:#03040a;--toast:#10172b;--switch:#1c2740;--meterbg:#ffffff14;--hero:#141c3a;--herob:#2a4aa0;--icoc:#4c7dff}
+:root[data-theme=graphite]{--bg:#17181b;--panel:#202124;--panel2:#2a2b2f;--line:#3a3b40;--text:#e9e9ec;--muted:#9a9ba1;--blue:#7a93ff;--cyan:#58c2d9;--ok:#5fd394;--warn:#e8b654;--bad:#e8676e;--grad:linear-gradient(120deg,#7a93ff,#58c2d9);--nav:#111214;--toast:#202124;--switch:#3a3b40;--meterbg:#ffffff14;--hero:#272833;--herob:#5064a0;--icoc:#7a93ff}
+:root[data-theme=paper]{--bg:#f6f1e7;--panel:#fffdf8;--panel2:#efe8d8;--line:#ded2b5;--text:#2c2416;--muted:#7a6f58;--blue:#3a6ea5;--cyan:#2f8f8f;--ok:#2f8f5f;--warn:#a56a1f;--bad:#b23a3a;--grad:linear-gradient(120deg,#3a6ea5,#2f8f8f);--nav:#efe8d8;--toast:#fffdf8;--switch:#ded2b5;--meterbg:#2c241614;--hero:#e7dcc2;--herob:#c2a86c;--icoc:#3a6ea5;color-scheme:light}
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
 html,body{height:100%}
 body{background:var(--bg);color:var(--text);font:15px/1.6 "Segoe UI Variable Text","Segoe UI","Leelawadee UI","Noto Sans Thai",Roboto,system-ui,sans-serif;overflow:hidden;user-select:none}
@@ -95,12 +111,19 @@ input[type=search]{width:100%;user-select:text}
 .toast.bad{border-color:var(--bad)}.toast.ok{border-color:var(--ok)}
 @keyframes rise{from{opacity:0;transform:translate(-50%,14px)}}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+/* สวิตช์เอฟเฟกต์จากหน้า ตั้งค่า > รูปลักษณ์ > เอฟเฟกต์ */
+html.reduce-motion *,html.reduce-motion *::before,html.reduce-motion *::after{animation:none!important;transition:none!important}
+html.no-glow .tile::after,html.no-glow button.row::after{display:none!important}
+html.flat .hero,html.flat .tile,html.flat .panel,html.flat .resultpop{box-shadow:none!important}
+html.flat body::before{display:none}
 
 /* ===== v3.2: พื้นหลังมีมิติ + ส่วนประกอบใหม่ ===== */
 body::before{content:"";position:fixed;inset:-20%;z-index:-1;pointer-events:none;
   background:radial-gradient(40% 35% at 12% 8%,#2a56d433,transparent 70%),radial-gradient(35% 30% at 92% 92%,#22b8d02b,transparent 70%);animation:drift 22s ease-in-out infinite alternate}
 @keyframes drift{to{transform:translate(3%,2%) scale(1.06)}}
 #app,.app{position:relative;z-index:1}
+/* พื้นหลังแอปแบบรูปภาพ/GIF ที่ผู้ใช้เลือกเอง (ถ้ามี) */
+#bgImgLayer{position:fixed;inset:0;z-index:-2;background-size:cover;background-position:center;pointer-events:none}
 /* แสงตามเมาส์บนการ์ดและแถวที่กดได้ */
 .tile::after,button.row::after{content:"";position:absolute;inset:0;pointer-events:none;opacity:0;transition:opacity .25s;
   background:radial-gradient(180px circle at var(--mx,50%) var(--my,50%),#6c9bff26,transparent 70%)}
@@ -212,3 +235,28 @@ input[type=text]{background:var(--panel2);border:1px solid var(--line);border-ra
 .ring b{position:absolute;inset:0;display:grid;place-items:center;font-size:34px;font-weight:700}
 .prog h3{margin:0 0 6px;font-size:17px}
 .prog .line{height:22px;color:var(--muted);font-size:13.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+
+/* ===== หน้าตั้งค่าแบบหมวดหมู่ (ซ้าย=หมวด, ขวาบน=แท็บย่อย) ===== */
+.setwrap{display:flex;gap:22px;align-items:flex-start}
+.setnav{flex:none;width:208px;display:flex;flex-direction:column;gap:3px}
+.setnav button{display:flex;align-items:center;gap:11px;padding:10px 13px;border-radius:11px;color:var(--muted);font-weight:600;transition:background .18s,color .18s;width:100%}
+.setnav button:hover{background:var(--panel);color:var(--text)}
+.setnav button.on{background:#4c7dff24;color:var(--text)}
+.setnav button .i{width:20px;height:20px}
+.setbody{flex:1;min-width:0}
+@media (max-width:760px){.setwrap{flex-direction:column}.setnav{width:100%;flex-direction:row;flex-wrap:wrap}.setnav button{width:auto}}
+
+/* แกลเลอรีธีม */
+.thgrid{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(168px,1fr))}
+.thcard{position:relative;padding:0;overflow:hidden;border-radius:14px;border:2px solid var(--line);background:var(--panel);text-align:left;transition:border-color .18s,transform .18s}
+.thcard:hover{transform:translateY(-2px)}
+.thcard.on{border-color:var(--blue);box-shadow:0 0 0 3px #4c7dff2a}
+.thprev{height:74px;padding:10px;display:flex;flex-direction:column;gap:6px;justify-content:center}
+.thprev i{display:block;height:7px;border-radius:4px}
+.thname{display:flex;align-items:center;justify-content:space-between;gap:6px;padding:9px 12px;font-size:13px;font-weight:600;border-top:1px solid var(--line)}
+.thname svg{width:16px;height:16px;color:var(--blue)}
+
+/* การ์ดผลลัพธ์ลอยมุมขวาล่าง ปิดเองใน 3 วิ */
+.resultpop{position:fixed;right:22px;bottom:22px;z-index:45;width:min(380px,92vw);box-shadow:0 24px 60px -18px #000c;animation:rise .3s var(--ease)}
+:root[data-theme=light] .resultpop{box-shadow:0 24px 60px -18px #14203a33}
+@media (max-width:520px){.resultpop{left:14px;right:14px;bottom:14px;width:auto}}
