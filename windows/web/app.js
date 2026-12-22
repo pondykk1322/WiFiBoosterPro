@@ -41,7 +41,7 @@ const PAGES = [
   ['settings','gear','ตั้งค่า','ธีม การทำงานเบื้องหลัง และข้อมูลโปรแกรม']
 ];
 const NAVGROUPS = [['network','เครือข่าย','globe',['dns','vpn','ipv4','profiles','lan','devices']],['tune','ปรับแต่ง','sliders',['tweaks','driver','traffic']],['check','ตรวจสอบ','gauge',['health','diag','speed','bloat','quality']],['sys','เครื่องมือ','tool',['phone','tools']]];
-const APPVER=(window.__prefs&&window.__prefs.ver)||'5.7.0';
+const APPVER=(window.__prefs&&window.__prefs.ver)||'5.7.1';
 const NAVTOP=['quick'], NAVLAST=['settings'];
 let navOpen=(()=>{ try{ return new Set(JSON.parse(localStorage.getItem('wb_nav')||'null')||['network']); }catch(e){ return new Set(['network']); } })();
 function navSave(){ try{ localStorage.setItem('wb_nav',JSON.stringify([...navOpen])); }catch(e){} }
@@ -696,7 +696,7 @@ function vpnView(){
 }
 function vpnMine(){
   const v=state.vpn, e=v.env, live=v.st==='connecting'||v.st==='connected';
-  const file=h('input',{type:'file',multiple:true,style:'display:none','aria-label':'เลือกไฟล์ .ovpn และไฟล์ใบรับรอง/คีย์ที่เกี่ยวข้อง'});
+  const file=h('input',{type:'file',multiple:true,style:'position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;left:-9999px','aria-label':'เลือกไฟล์ .ovpn และไฟล์ใบรับรอง/คีย์ที่เกี่ยวข้อง'});
   file.onchange=()=>importOvpn([...file.files]).then(()=>{ file.value=''; });
   const envCard=!e?null:!e.path?h('div.note.warn',null,h('div',null,'ต้องมี OpenVPN Community ก่อนจึงจะเชื่อมต่อ VPN ได้'),h('div.bar',{style:'margin:10px 0'},btn('ติดตั้ง OpenVPN ที่มากับโปรแกรม',()=>send({cmd:'vpn_install'}),'primary','download')),(e.conn?'พบแอป OpenVPN Connect แต่ใช้ควบคุมจากแอปนี้ไม่ได้ เพราะไม่มีตัวเชื่อมต่อ (openvpn.exe) ให้เรียก ':'ไม่พบ OpenVPN ในเครื่อง ')+'ให้ติดตั้ง "OpenVPN Community" เพิ่ม (openvpn.net/community-downloads) ติดตั้งคู่กับ Connect ได้ ไม่ต้องถอนของเดิม แล้วกด "ตรวจ OpenVPN ใหม่"'):
     h('div.note.info',null,'พบ '+(e.ver||'OpenVPN')+' ที่ '+e.path);
@@ -955,7 +955,7 @@ function bgTabView(){
   const P=window.__prefs||{};
   const has=P['bg.on']==='1';
   const dimSlider=h('input',{type:'range',min:'10',max:'80',value:P['bg.dim']||'35',style:'width:160px',oninput:e=>{ P['bg.dim']=e.target.value; applyBgImage(); send({cmd:'pref',key:'bg.dim',val:e.target.value}); }});
-  const pick=h('input',{type:'file',accept:'image/png,image/jpeg,image/gif,image/webp',style:'display:none',onchange:()=>{
+  const pick=h('input',{type:'file',accept:'image/png,image/jpeg,image/gif,image/webp',style:'position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;left:-9999px',onchange:()=>{
     const f=pick.files&&pick.files[0]; if(!f) return;
     if(f.size>12*1024*1024){ toast('ไฟล์รูปใหญ่เกินไป (ไม่เกิน 12 MB)','bad'); pick.value=''; return; }
     const ext=({'image/png':'png','image/jpeg':'jpg','image/gif':'gif','image/webp':'webp'})[f.type];
