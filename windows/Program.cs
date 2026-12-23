@@ -17,7 +17,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: AssemblyTitle("WiFi Booster Pro")]
 [assembly: AssemblyProduct("WiFi Booster Pro")]
-[assembly: AssemblyVersion("5.7.1.0")]
+[assembly: AssemblyVersion("5.8.0.0")]
 
 namespace WiFiBooster
 {
@@ -36,7 +36,12 @@ namespace WiFiBooster
             { "\n\nสร้างไฟล์รายงานไว้ให้แล้ว ส่งไฟล์นี้มาได้เลย:\n", "\n\nA report file was created for you. Please send this file:\n" },
             { "เชื่อมต่อ VPN", "Connect VPN" },
             { "ยังไม่มีโปรไฟล์ VPN (เพิ่มได้ในหน้า VPN)", "No VPN profiles yet (add one on the VPN page)" },
-            { "กำลังเชื่อมต่อ VPN: ", "Connecting VPN: " }
+            { "กำลังเชื่อมต่อ VPN: ", "Connecting VPN: " },
+            { "เลือกไฟล์ .ovpn และไฟล์ใบรับรอง/คีย์ที่เกี่ยวข้อง", "Choose the .ovpn file and any related certificate/key files" },
+            { "ไฟล์ OpenVPN และใบรับรอง", "OpenVPN and certificate files" },
+            { "ทุกไฟล์", "All files" },
+            { "เลือกรูปภาพ / GIF", "Choose image / GIF" },
+            { "ไฟล์รูปภาพ", "Image files" }
         };
         public static void Init()
         {
@@ -607,6 +612,8 @@ namespace WiFiBooster
                 if (cmd == "pref") { SetPref(m.ContainsKey("key") ? (string)m["key"] : null, m.ContainsKey("val") ? (string)m["val"] : null); return; }
                 if (cmd == "bg_set") { SetBgImage(m); return; }
                 if (cmd == "bg_clear") { ClearBgImage(); return; }
+                if (cmd == "pick_vpn") { PickVpnFiles(); return; }
+                if (cmd == "pick_bg") { PickBgImage(); return; }
                 if (cmd == "autostart") { Autostart(m.ContainsKey("a1") ? (string)m["a1"] : "query"); return; }
                 if (cmd == "mon_start") { StartBg("mon", "mon_run", m.ContainsKey("a1") ? (string)m["a1"] : "30"); return; }
                 if (cmd == "mon_stop") { StopBg("mon"); return; }
@@ -644,6 +651,80 @@ namespace WiFiBooster
                 });
             }
             catch (InvalidOperationException) { }
+        }
+
+        void PostObj(Dictionary<string, object> m)
+        {
+            try
+            {
+                BeginInvoke((MethodInvoker)delegate
+                {
+                    if (web.CoreWebView2 != null) web.CoreWebView2.PostWebMessageAsJson(new JavaScriptSerializer().Serialize(m));
+                });
+            }
+            catch (InvalidOperationException) { }
+        }
+
+        // เลือกไฟล์ .ovpn/ใบรับรอง ด้วยกล่องเลือกไฟล์จริงของ Windows (เชื่อถือได้กว่า input[type=file] ที่ซ่อนไว้ใน WebView2)
+        void PickVpnFiles()
+        {
+            try
+            {
+                using (OpenFileDialog dlg = new OpenFileDialog())
+                {
+                    dlg.Title = L.T("เลือกไฟล์ .ovpn และไฟล์ใบรับรอง/คีย์ที่เกี่ยวข้อง");
+                    dlg.Filter = L.T("ไฟล์ OpenVPN และใบรับรอง") + "|*.ovpn;*.crt;*.key;*.pem;*.p12;*.pfx|" + L.T("ทุกไฟล์") + "|*.*";
+                    dlg.Multiselect = true;
+                    if (dlg.ShowDialog(this) != DialogResult.OK) { PostObj(new Dictionary<string, object> { { "t", "picked_vpn" }, { "files", new object[0] } }); return; }
+                    List<object> outFiles = new List<object>();
+                    foreach (string path in dlg.FileNames)
+                    {
+                        try
+                        {
+                            FileInfo fi = new FileInfo(path);
+                            bool bin = Regex.IsMatch(fi.Extension, "^\\.(p12|pfx)$", RegexOptions.IgnoreCase);
+                            long cap = bin ? 65536 : 262144;
+                            if (fi.Length > cap) { Send("line", "✘ " + fi.Name + " ใหญ่เกินไป"); continue; }
+                            Dictionary<string, object> fo = new Dictionary<string, object>();
+                            fo["name"] = fi.Name;
+                            fo["size"] = fi.Length;
+                            if (bin) fo["b64"] = Convert.ToBase64String(File.ReadAllBytes(path));
+                            else fo["text"] = File.ReadAllText(path, Encoding.UTF8);
+                            outFiles.Add(fo);
+                        }
+                        catch (Exception ex) { Send("line", "✘ อ่านไฟล์ไม่สำเร็จ: " + ex.Message); }
+                    }
+                    PostObj(new Dictionary<string, object> { { "t", "picked_vpn" }, { "files", outFiles } });
+                }
+            }
+            catch (Exception ex) { Send("line", "✘ เปิดหน้าต่างเลือกไฟล์ไม่สำเร็จ: " + ex.Message); }
+        }
+
+        // เลือกรูปพื้นหลังด้วยกล่องเลือกไฟล์จริงของ Windows เช่นกัน แล้วตั้งค่าให้ทันที (ไม่ต้องผ่าน base64 จากฝั่งเว็บ)
+        void PickBgImage()
+        {
+            try
+            {
+                using (OpenFileDialog dlg = new OpenFileDialog())
+                {
+                    dlg.Title = L.T("เลือกรูปภาพ / GIF");
+                    dlg.Filter = L.T("ไฟล์รูปภาพ") + "|*.png;*.jpg;*.jpeg;*.gif;*.webp";
+                    dlg.Multiselect = false;
+                    if (dlg.ShowDialog(this) != DialogResult.OK) return;
+                    string path = dlg.FileName;
+                    string ext = Path.GetExtension(path).TrimStart('.').ToLowerInvariant();
+                    if (!Regex.IsMatch(ext, "^(png|jpg|jpeg|gif|webp)$")) { Send("line", "✘ รองรับเฉพาะ PNG, JPG, GIF, WebP"); return; }
+                    FileInfo fi = new FileInfo(path);
+                    if (fi.Length > 12 * 1024 * 1024) { Send("line", "✘ ไฟล์รูปใหญ่เกินไป (ไม่เกิน 12 MB)"); return; }
+                    Directory.CreateDirectory(DataDir());
+                    foreach (string f in Directory.GetFiles(DataDir(), "background.*")) { try { File.Delete(f); } catch (Exception) { } }
+                    File.Copy(path, Path.Combine(DataDir(), "background." + ext), true);
+                    SetPref("bg.ext", ext);
+                    SetPref("bg.on", "1");
+                    Post("bg", ext, true);
+                }
+            }
+            catch (Exception ex) { Send("line", "✘ ตั้งพื้นหลังไม่สำเร็จ: " + ex.Message); }
         }
 
         void SaveLog(string text)

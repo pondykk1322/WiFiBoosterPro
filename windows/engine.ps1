@@ -1950,6 +1950,15 @@ function Wait-WifiLink($sec = 20) {
     return Need-Wifi
 }
 
+function Wait-ProfileConnected($name, $sec = 12) {
+    for ($i = 0; $i -lt $sec; $i++) {
+        $w = Get-WlanState
+        if ($w.Connected -and $w.Profile -eq $name) { return $w }
+        Start-Sleep -Milliseconds 1000
+    }
+    return Get-WlanState
+}
+
 function Get-IfaceKey {
     $a = Need-Wifi
     return "HKLM:\SYSTEM\CurrentControlSet\Services\Tcpip\Parameters\Interfaces\$($a.InterfaceGuid)"
@@ -3473,7 +3482,10 @@ try {
             New-Item -ItemType Directory -Path $global:DataRoot -Force | Out-Null
             Set-Content -Path (Join-Path $global:DataRoot 'wifi-target.txt') -Value $a1 -Encoding UTF8
             Run-Native 'netsh' @('wlan', 'connect', "name=$a1", "interface=$($a.Name)")
-            Log "ตั้ง $a1 เป็นอันดับ 1 แล้วเชื่อมต่อทันที และตั้งเป็นเครือข่ายเป้าหมายให้ระบบต่ออัตโนมัติเลือกตัวนี้เมื่อหลุด"
+            Log "กำลังเชื่อมต่อ $a1 และตั้งเป็นอันดับ 1…"
+            $w = Wait-ProfileConnected $a1
+            if ($w.Connected -and $w.Profile -eq $a1) { Log "✔ เชื่อมต่อ $a1 แล้ว ตั้งเป็นเครือข่ายเป้าหมายให้ระบบต่ออัตโนมัติเลือกตัวนี้เมื่อหลุด" }
+            else { Log "⚠ ยังเชื่อมต่อ $a1 ไม่สำเร็จ (ลองใหม่อีกครั้ง หรือตรวจรหัสผ่าน/ระยะสัญญาณ)" }
             Load-Profiles
         }
         'prof_auto' { Run-Native 'netsh' @('wlan', 'set', 'profileparameter', "name=$a1", 'connectionmode=auto'); Load-Profiles }
@@ -3486,7 +3498,10 @@ try {
             New-Item -ItemType Directory -Path $global:DataRoot -Force | Out-Null
             Set-Content -Path (Join-Path $global:DataRoot 'wifi-target.txt') -Value $a1 -Encoding UTF8
             $r = Run-Native 'netsh' @('wlan', 'connect', "name=$a1", "interface=$($a.Name)")
-            Log "เชื่อมต่อ $a1 แล้วตั้งเป็นเครือข่ายเป้าหมายให้ระบบต่ออัตโนมัติเลือกตัวนี้เมื่อหลุด"
+            Log "กำลังเชื่อมต่อ $a1…"
+            $w = Wait-ProfileConnected $a1
+            if ($w.Connected -and $w.Profile -eq $a1) { Log "✔ เชื่อมต่อ $a1 แล้ว ตั้งเป็นเครือข่ายเป้าหมายให้ระบบต่ออัตโนมัติเลือกตัวนี้เมื่อหลุด" }
+            else { Log "⚠ ยังเชื่อมต่อ $a1 ไม่สำเร็จ (ลองใหม่อีกครั้ง หรือตรวจรหัสผ่าน/ระยะสัญญาณ)" }
             Load-Profiles
         }
         'wlansvc'   { Restart-WlanSvc }

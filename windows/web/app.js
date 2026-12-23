@@ -41,7 +41,7 @@ const PAGES = [
   ['settings','gear','ตั้งค่า','ธีม การทำงานเบื้องหลัง และข้อมูลโปรแกรม']
 ];
 const NAVGROUPS = [['network','เครือข่าย','globe',['dns','vpn','ipv4','profiles','lan','devices']],['tune','ปรับแต่ง','sliders',['tweaks','driver','traffic']],['check','ตรวจสอบ','gauge',['health','diag','speed','bloat','quality']],['sys','เครื่องมือ','tool',['phone','tools']]];
-const APPVER=(window.__prefs&&window.__prefs.ver)||'5.7.1';
+const APPVER=(window.__prefs&&window.__prefs.ver)||'5.8.0';
 const NAVTOP=['quick'], NAVLAST=['settings'];
 let navOpen=(()=>{ try{ return new Set(JSON.parse(localStorage.getItem('wb_nav')||'null')||['network']); }catch(e){ return new Set(['network']); } })();
 function navSave(){ try{ localStorage.setItem('wb_nav',JSON.stringify([...navOpen])); }catch(e){} }
@@ -224,10 +224,8 @@ const empty = text => h('div.list',null,h('div.empty',null,text));
 const ICON_S={ok:'✓',bad:'✕',warn:'!',skip:'–',todo:''};
 const stepEl=(st,title,detail,tag)=>h('div.step.'+st,null,h('span.s',null,ICON_S[st]||''),h('span.grow',{style:'min-width:0;flex:1'},h('b',null,title),detail&&h('small',null,detail)),tag);
 /* การ์ดผลลัพธ์: แยกลอยเป็นของตัวเองมุมขวาล่าง ไม่ฝังอยู่ในหน้า ปิดเองใน 3 วิ */
-let _resPopTimer=0;
 function showResultPopup(){
   document.querySelectorAll('.resultpop').forEach(x=>x.remove());
-  clearTimeout(_resPopTimer);
   const L=state.last; if(!L||!L.steps.length) return;
   const r=L.res||{ok:0,skip:0,fail:0};
   const tone=r.fail?'bad':r.skip?'warn':'good';
@@ -238,7 +236,6 @@ function showResultPopup(){
       h('span.pill.ok',null,h('i'),'สำเร็จ '+r.ok),h('span.pill.warn',null,h('i'),'ข้าม '+r.skip),h('span.pill.bad',null,h('i'),'ล้มเหลว '+r.fail)),
     h('div.steps',{style:'max-height:240px;overflow:auto;margin-top:10px'},L.steps.map(s=>stepEl(s.state,s.label,s.detail))));
   document.body.append(pop);
-  _resPopTimer=setTimeout(close,3000);
 }
 
 /* ---------- เช็คลิสต์ตามโหมด ---------- */
@@ -522,7 +519,10 @@ function vpnSorted(){
 
 const vpnOpt=(k,d)=>store.get('vpn.'+k,d)==='1';
 const waitIdle=()=>new Promise(r=>{ const t=setInterval(()=>{ if(!state.busy&&!state.queue.length){ clearInterval(t); r(); } },300); });
-const readAs=(f,mode)=>new Promise(res=>{ const rd=new FileReader(); rd.onload=()=>res(rd.result); rd.onerror=()=>res(null); mode==='b64'?rd.readAsDataURL(f):rd.readAsText(f); });
+const readAs=(f,mode)=>new Promise(res=>{
+  if(f&&f.__native){ res(mode==='b64'?('data:;base64,'+(f.b64||'')):(f.text!=null?f.text:null)); return; }
+  const rd=new FileReader(); rd.onload=()=>res(rd.result); rd.onerror=()=>res(null); mode==='b64'?rd.readAsDataURL(f):rd.readAsText(f);
+});
 // แทนที่บรรทัดอ้างไฟล์ภายนอก (ca/cert/key/tls-auth ...) ด้วยเนื้อไฟล์ฝังในไฟล์เดียว
 function inlineExternals(txt,att){
   const missing=[], out=[];
@@ -696,8 +696,7 @@ function vpnView(){
 }
 function vpnMine(){
   const v=state.vpn, e=v.env, live=v.st==='connecting'||v.st==='connected';
-  const file=h('input',{type:'file',multiple:true,style:'position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;left:-9999px','aria-label':'เลือกไฟล์ .ovpn และไฟล์ใบรับรอง/คีย์ที่เกี่ยวข้อง'});
-  file.onchange=()=>importOvpn([...file.files]).then(()=>{ file.value=''; });
+  const pickVpnFiles=()=>{ toast('กำลังเปิดหน้าต่างเลือกไฟล์…'); send({cmd:'pick_vpn'}); };
   const envCard=!e?null:!e.path?h('div.note.warn',null,h('div',null,'ต้องมี OpenVPN Community ก่อนจึงจะเชื่อมต่อ VPN ได้'),h('div.bar',{style:'margin:10px 0'},btn('ติดตั้ง OpenVPN ที่มากับโปรแกรม',()=>send({cmd:'vpn_install'}),'primary','download')),(e.conn?'พบแอป OpenVPN Connect แต่ใช้ควบคุมจากแอปนี้ไม่ได้ เพราะไม่มีตัวเชื่อมต่อ (openvpn.exe) ให้เรียก ':'ไม่พบ OpenVPN ในเครื่อง ')+'ให้ติดตั้ง "OpenVPN Community" เพิ่ม (openvpn.net/community-downloads) ติดตั้งคู่กับ Connect ได้ ไม่ต้องถอนของเดิม แล้วกด "ตรวจ OpenVPN ใหม่"'):
     h('div.note.info',null,'พบ '+(e.ver||'OpenVPN')+' ที่ '+e.path);
   const cnt={}; v.profiles.forEach(x=>{const g=v.geo[x.name]; if(g&&g.cc){ cnt[g.cc]=cnt[g.cc]||{n:0,name:g.country}; cnt[g.cc].n++; }});
@@ -718,7 +717,7 @@ function vpnMine(){
       btn('ลบ',async()=>{ if(await confirmBox('ลบโปรไฟล์','ลบ '+pf.name+' ออกจากแอป (ไฟล์ต้นฉบับของคุณไม่ถูกลบ)')){ if(act) send({cmd:'vpn_stop'}); state.vpnFresh=true; run('vpn_del',pf.name); } },'small','trash'));
   });
   return [envCard,
-    h('div.bar',{style:'margin:16px 0 8px'},btn('นำเข้าไฟล์ .ovpn',()=>file.click(),'primary','plus'),file,h('span',{style:'font-size:12px;color:var(--muted)'},'ถ้ามีไฟล์ .crt .key .pem .p12 แยก ให้เลือกไปพร้อมกัน (กด Ctrl ค้าง)'),btn('ตรวจ OpenVPN ใหม่',()=>run('vpn_env'),'','refresh')),
+    h('div.bar',{style:'margin:16px 0 8px'},btn('นำเข้าไฟล์ .ovpn',pickVpnFiles,'primary','plus'),h('span',{style:'font-size:12px;color:var(--muted)'},'ถ้ามีไฟล์ .crt .key .pem .p12 แยก ให้เลือกไปพร้อมกัน (กด Ctrl ค้าง)'),btn('ตรวจ OpenVPN ใหม่',()=>run('vpn_env'),'','refresh')),
     h('div.bar',{style:'justify-content:space-between;margin:6px 0 10px'},h('h2',{style:'margin:0'},'โปรไฟล์ VPN'),
       h('div.bar',null,btn(v.cf?'วัดปิงเฉพาะ '+countryOpts.find(o=>o[0]===v.cf)[1].replace(/ \(\d+\)$/,''):'วัดปิงทั้งหมด',()=>run('vpn_ping',vpnSorted().map(x=>x.name).join(',')),'small primary','pulse'),
         countryOpts.length>1?dropdown(countryOpts,v.cf,x=>{v.cf=x;render()},'ประเทศ'):null,
@@ -918,21 +917,44 @@ function ramEnableAll(){
 const THEMES=[
   {id:'dark',name:'เข้ม (ค่าเริ่มต้น)',bg:'#0b1222',panel:'#121b31',c:['#4c7dff','#35d0e0','#43d69a']},
   {id:'light',name:'สว่าง',bg:'#f3f6fc',panel:'#ffffff',c:['#3f6df0','#0f9fb3','#13935f']},
-  {id:'nebula',name:'Nebula',bg:'#11132a',panel:'#181c3a',c:['#8e6bff','#4ad2ff','#43d69a']},
-  {id:'midnight',name:'Midnight',bg:'#05070f',panel:'#0b0f1d',c:['#4c7dff','#35d0e0','#43d69a']},
-  {id:'graphite',name:'Graphite',bg:'#17181b',panel:'#202124',c:['#7a93ff','#58c2d9','#5fd394']},
-  {id:'ember',name:'Ember',bg:'#1c1210',panel:'#271a16',c:['#ff8a5c','#ffb648','#7fd99a']},
-  {id:'lagoon',name:'Lagoon',bg:'#0a1d20',panel:'#0f2a2d',c:['#2fd0c0','#58e0d6','#43d69a']},
-  {id:'dracula',name:'Dracula',bg:'#282a36',panel:'#343746',c:['#bd93f9','#8be9fd','#50fa7b']},
-  {id:'nord',name:'Nord',bg:'#2e3440',panel:'#3b4252',c:['#88c0d0','#8fbcbb','#a3be8c']},
-  {id:'gruvbox',name:'Gruvbox Dark',bg:'#282828',panel:'#3c3836',c:['#83a598','#8ec07c','#fabd2f']},
-  {id:'tokyonight',name:'Tokyo Night',bg:'#1a1b26',panel:'#24283b',c:['#7aa2f7','#7dcfff','#9ece6a']},
-  {id:'catmocha',name:'Catppuccin Mocha',bg:'#1e1e2e',panel:'#292c3c',c:['#89b4fa','#94e2d5','#a6e3a1']},
-  {id:'catlatte',name:'Catppuccin Latte',bg:'#eff1f5',panel:'#ffffff',c:['#1e66f5','#04a5e5','#40a02b']},
-  {id:'everforest',name:'Everforest',bg:'#2b3339',panel:'#323c41',c:['#7fbbb3','#83c092','#a7c080']},
-  {id:'kanagawa',name:'Kanagawa',bg:'#1f1f28',panel:'#2a2a37',c:['#7e9cd8','#6a9589','#98bb6c']},
-  {id:'rosepine',name:'Rosé Pine',bg:'#191724',panel:'#1f1d2e',c:['#9ccfd8','#c4a7e7','#f6c177']},
-  {id:'paper',name:'Paper',bg:'#f6f1e7',panel:'#fffdf8',c:['#3a6ea5','#2f8f8f','#a56a1f']},
+  {id:'aurora',name:'Aurora',bg:'#03101A',panel:'#08202B',c:['#3FE0A6','#9BE8F0','#C4B5FD']},
+  {id:'blueprint',name:'Blueprint',bg:'#0B2A5B',panel:'#0F3268',c:['#FFFFFF','#9FE7FF','#FFD58A']},
+  {id:'borealis',name:'Borealis',bg:'#040816',panel:'#0B1330',c:['#2EE6A0','#C79BFF','#FF9EC7']},
+  {id:'catppuccinlatte',name:'Catppuccin Latte',bg:'#EFF1F5',panel:'#FFFFFF',c:['#8839EF','#40A02B','#FE640B']},
+  {id:'catppuccinmocha',name:'Catppuccin Mocha',bg:'#1E1E2E',panel:'#26263A',c:['#CBA6F7','#A6E3A1','#FAB387']},
+  {id:'jade',name:'Jade',bg:'#212121',panel:'#2A2A2A',c:['#10A37F','#00A67D','#DF3079']},
+  {id:'terracotta',name:'Terracotta',bg:'#1F1E1C',panel:'#262523',c:['#D97757','#A5B88A','#E3A869']},
+  {id:'dracula',name:'Dracula',bg:'#1E1F29',panel:'#282A36',c:['#BD93F9','#F1FA8C','#BD93F9']},
+  {id:'effanfucklefan',name:'Effan Fucklefan',bg:'#0E0B09',panel:'#1A1512',c:['#E0A458','#C9B27C','#E7B98A']},
+  {id:'ember',name:'Ember',bg:'#0E0403',panel:'#1A0806',c:['#FF7417','#FFC66D','#FF6B6B']},
+  {id:'everforest',name:'Everforest',bg:'#232A2E',panel:'#2D353B',c:['#A7C080','#A7C080','#D699B6']},
+  {id:'skylight',name:'Skylight',bg:'#131314',panel:'#1E1F20',c:['#8AB4F8','#81C995','#F6AEA9']},
+  {id:'glass',name:'Glass',bg:'#090A0C',panel:'#15171B',c:['#E8ECF2','#9BE5BE','#FFD09E']},
+  {id:'graphite',name:'Graphite',bg:'#1B1B1B',panel:'#222224',c:['#FFFFFF','#D4A088','#B8D0AA']},
+  {id:'gruvboxdark',name:'Gruvbox Dark',bg:'#1D2021',panel:'#282828',c:['#FABD2F','#B8BB26','#D3869B']},
+  {id:'kanagawa',name:'Kanagawa',bg:'#1F1F28',panel:'#2A2A37',c:['#7E9CD8','#98BB6C','#D27E99']},
+  {id:'lagoon',name:'Lagoon',bg:'#021A22',panel:'#06303A',c:['#3DE0D0','#9EF0B6','#FFD27A']},
+  {id:'lavalamp',name:'Lava Lamp',bg:'#10031A',panel:'#1C0828',c:['#FF8A2A','#FFD15C','#FF9ECF']},
+  {id:'lxzp',name:'Lxzp',bg:'#14181B',panel:'#1D2226',c:['#EA596E','#E6AAAA','#F2B880']},
+  {id:'madiumclassic',name:'Madium Classic',bg:'#0D0D0D',panel:'#141414',c:['#FFFFFF','#CE9178','#B5CEA8']},
+  {id:'madium',name:'Madium',bg:'#0D0E11',panel:'#15171C',c:['#F3F4F6','#8CE0B0','#F5BE7A']},
+  {id:'midnight',name:'Midnight',bg:'#0d1117',panel:'#161b22',c:['#4493f8','#a5d6ff','#79c0ff']},
+  {id:'nebula',name:'Nebula',bg:'#05030F',panel:'#100A24',c:['#FF6FA3','#FFC9A3','#C79BFF']},
+  {id:'nord',name:'Nord',bg:'#2e3440',panel:'#3b4252',c:['#88c0d0','#a3be8c','#b48ead']},
+  {id:'obsidian',name:'Obsidian',bg:'#0A0A0B',panel:'#151517',c:['#E4E4E7','#A8A8B3','#D6D6DE']},
+  {id:'olemad',name:'Olemad',bg:'#12131D',panel:'#1B1D2B',c:['#8E9CF0','#E9BA9B','#E0787A']},
+  {id:'paper',name:'Paper',bg:'#F4EEE2',panel:'#FBF7EF',c:['#A8392A','#3D6B3A','#8A5A12']},
+  {id:'pearl',name:'Pearl',bg:'#F4F4F7',panel:'#FFFFFF',c:['#18181B','#0F766E','#B45309']},
+  {id:'phosphor',name:'Phosphor',bg:'#0A0702',panel:'#151006',c:['#FFB000','#FFB000','#FFF0C8']},
+  {id:'ros',name:'Rosé',bg:'#191724',panel:'#1f1d2e',c:['#ebbcba','#f6c177','#c4a7e7']},
+  {id:'silk',name:'Silk',bg:'#0A0818',panel:'#15112B',c:['#F2A9CF','#C3B1F5','#FFC3A8']},
+  {id:'sirmeme',name:'Sir Meme',bg:'#0C0516',panel:'#160A26',c:['#FC33D7','#8CF85A','#6FC3FF']},
+  {id:'tokyonight',name:'Tokyo Night',bg:'#1A1B26',panel:'#24283B',c:['#7AA2F7','#9ECE6A','#FF9E64']},
+  {id:'vaehz',name:'Vaehz',bg:'#0B0620',panel:'#140B33',c:['#FF3DF5','#C7A6FF','#FF8AD8']},
+  {id:'velvet',name:'Velvet',bg:'#14070F',panel:'#22101A',c:['#E9A97B','#E9C27B','#F5A07A']},
+  {id:'vesper',name:'Vesper',bg:'#101010',panel:'#181818',c:['#FFC799','#99FFE4','#FFC799']},
+  {id:'weao',name:'WEAO',bg:'#0B0909',panel:'#151213',c:['#3EDD54','#6FE47F','#F5A8AB']},
+  {id:'zerodetections',name:'Zerodetections',bg:'#0B1020',panel:'#131A30',c:['#E23B4B','#B4AED6','#F29AA1']},
 ];
 function themeGallery(){
   const cur=currentTheme();
@@ -955,19 +977,11 @@ function bgTabView(){
   const P=window.__prefs||{};
   const has=P['bg.on']==='1';
   const dimSlider=h('input',{type:'range',min:'10',max:'80',value:P['bg.dim']||'35',style:'width:160px',oninput:e=>{ P['bg.dim']=e.target.value; applyBgImage(); send({cmd:'pref',key:'bg.dim',val:e.target.value}); }});
-  const pick=h('input',{type:'file',accept:'image/png,image/jpeg,image/gif,image/webp',style:'position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;left:-9999px',onchange:()=>{
-    const f=pick.files&&pick.files[0]; if(!f) return;
-    if(f.size>12*1024*1024){ toast('ไฟล์รูปใหญ่เกินไป (ไม่เกิน 12 MB)','bad'); pick.value=''; return; }
-    const ext=({'image/png':'png','image/jpeg':'jpg','image/gif':'gif','image/webp':'webp'})[f.type];
-    if(!ext){ toast('รองรับเฉพาะ PNG, JPG, GIF, WebP','bad'); pick.value=''; return; }
-    const r=new FileReader();
-    r.onload=()=>{ const b64=String(r.result).split(',')[1]||''; send({cmd:'bg_set',ext,val:b64}); toast('กำลังตั้งพื้นหลัง…'); };
-    r.readAsDataURL(f); pick.value='';
-  }});
-  return h('div',null,pick,
+  const pickBg=()=>{ toast('กำลังเปิดหน้าต่างเลือกไฟล์…'); send({cmd:'pick_bg'}); };
+  return h('div',null,
     h('div.list',null,
       h('div.row',null,h('span.ico',null,icon('image')),h('span.grow',null,h('b',null,'พื้นหลังแอป'),h('small',null,has?'กำลังใช้ภาพที่เลือกไว้':'ยังไม่ได้ตั้งรูปพื้นหลัง (PNG/JPG/GIF/WebP ไม่เกิน 12 MB)')),
-        h('div.bar',null,btn('เลือกรูปภาพ / GIF',()=>pick.click(),'small','image'),has?btn('ลบพื้นหลัง',()=>{send({cmd:'bg_clear'});},'small danger'):null)),
+        h('div.bar',null,btn('เลือกรูปภาพ / GIF',pickBg,'small','image'),has?btn('ลบพื้นหลัง',()=>{send({cmd:'bg_clear'});},'small danger'):null)),
       has?h('div.row',null,h('span.ico',null,icon('sun')),h('span.grow',null,h('b',null,'ความชัดของพื้นหลัง'),h('small',null,'ลดลงเพื่อให้ตัวหนังสืออ่านง่ายขึ้น')),dimSlider):null));
 }
 function fxApply(){
@@ -1335,9 +1349,10 @@ const VIEWS = {
   },
   profiles(){
     const cur=state.wlan&&state.wlan.profile, tgt=state.wdTarget;
-    const ordered=cur&&state.profiles.includes(cur)?[cur,...state.profiles.filter(n=>n!==cur)]:state.profiles;
+    const pin=(cur&&state.profiles.includes(cur))?cur:((tgt&&state.profiles.includes(tgt))?tgt:null);
+    const ordered=pin?[pin,...state.profiles.filter(n=>n!==pin)]:state.profiles;
     const moreItems=n=>[
-      {label:'ตั้งอันดับ 1 และเชื่อมต่อทันที',fn:()=>{state.wdTarget=n;run('prof_top',n);}},
+      {label:'ตั้งอันดับ 1 และเชื่อมต่อทันที',fn:()=>{state.wdTarget=n;if(!state.wd.on)setWatchdog(true);run('prof_top',n);}},
       {label:'ต่ออัตโนมัติเมื่ออยู่ในระยะ',fn:()=>run('prof_auto',n)},
       {label:'ต่อเอง (ไม่ต่ออัตโนมัติ)',fn:()=>run('prof_manual',n)},
       {label:'ตั้งเป็นเน็ตไม่จำกัด',fn:()=>run('prof_unmetered',n)},
@@ -1352,7 +1367,7 @@ const VIEWS = {
         h('span.grow',null,h('b',null,n),
           (cur===n||tgt===n)&&h('small',null,[cur===n?('กำลังเชื่อมต่อ'+(state.wlan.signal?' · สัญญาณ '+state.wlan.signal+'%':'')):null,tgt===n?'เป้าหมายต่ออัตโนมัติ':null].filter(Boolean).join(' · '))),
         h('div.actions',null,
-          cur===n?h('span.badge.ok',null,'เชื่อมต่ออยู่'):btn('เชื่อมต่อ',()=>{state.wdTarget=n;run('prof_connect',n);},'small primary','wifi'),
+          cur===n?h('span.badge.ok',null,'เชื่อมต่ออยู่'):btn('เชื่อมต่อ',()=>{state.wdTarget=n;if(!state.wd.on)setWatchdog(true);run('prof_connect',n);},'small primary','wifi'),
           menuButton(moreItems(n),'ตัวเลือกเพิ่มเติมของ '+n)))))
         :empty(state.busy?'กำลังโหลด…':'ยังไม่มีเครือข่ายที่บันทึกไว้')];
   },
@@ -1426,10 +1441,19 @@ const VIEWS = {
 };
 function stateText(s){ return s==='unauthorized'?'เจอเครื่องแล้ว แต่ต้องกด "อนุญาต" บนหน้าจอมือถือ':s==='offline'?'เครื่องขึ้น offline ลองถอดแล้วเสียบสายใหม่':s==='noadb'?'ไม่พบ adb.exe':'ไม่พบมือถือ ตรวจสายและ USB debugging'; }
 
+function groupOf(pageId){ for(const g of NAVGROUPS){ if(g[3].includes(pageId)) return g; } return null; }
+function catTabs(pageId){
+  const g=groupOf(pageId); if(!g) return null;
+  const ids=g[3];
+  return h('div.seg.cattabs',{role:'tablist','aria-label':g[1]},ids.map(id=>{
+    const pg=PAGES.find(x=>x[0]===id);
+    return h('button'+(id===pageId?'.on':''),{onclick:()=>goPage(id)},h('span.ico',null,icon(pg[1])),h('span',null,pg[2]));
+  }));
+}
 function render(animate){
   const key=state.page==='game'?'quick':state.page;
   const p=state.page==='game'?['game','game','เช็คปิงเกม','เลือกเกมที่เปิดอยู่ แล้ววัดปิงไปที่เซิร์ฟเวอร์ที่เกมใช้จริง']:PAGES.find(x=>x[0]===state.page);
-  const body=h('div'+(animate?'.page':''),null,h('header',null,h('h1',null,p[2]),h('p.sub',null,p[3])),VIEWS[state.page]());
+  const body=h('div'+(animate?'.page':''),null,h('header',null,h('h1',null,p[2]),h('p.sub',null,p[3])),catTabs(state.page==='game'?'quick':state.page),VIEWS[state.page]());
   document.querySelectorAll('.ddpop').forEach(x=>x.remove());
   const main=document.getElementById('main'), top=main.scrollTop;
   document.getElementById('view').replaceChildren(body);
@@ -1509,16 +1533,10 @@ function renderNav(){
   const items=[h('div.brand',null,h('span.logo',null,wbLogo()),h('div',null,h('b',null,'WiFi Booster Pro'),h('small',null,'เร่งความเร็ว Wi-Fi')))];
   NAVTOP.forEach(id=>items.push(mkItem(id)));
   for(const [gid,title,ic,ids] of NAVGROUPS){
-    const has=ids.includes(cur); if(has&&state.navAuto!==cur){ navOpen.add(gid); }
-    const open=navOpen.has(gid);
-    const g=h('div.navg'+(open?'.open':'')+(has?'.act':''));
-    const head=h('button.navh',{type:'button','aria-expanded':open?'true':'false',onclick:()=>{ if(navOpen.has(gid)) navOpen.delete(gid); else navOpen.add(gid); navSave(); g.classList.toggle('open',navOpen.has(gid)); head.setAttribute('aria-expanded',navOpen.has(gid)?'true':'false'); }},
-      h('span.gi',null,icon(ic)),h('span.gt',null,title),h('span.cnt',null,String(ids.length)),icon('chevron'));
-    head.lastChild.classList.add('chv');
-    g.append(head,h('div.navb',null,h('div',null,...ids.map((id,i)=>mkItem(id,i)))));
-    items.push(g);
+    const has=ids.includes(cur);
+    const firstId=ids[0];
+    items.push(h('button.item.navcat'+(has?'.on':''),{title,onclick:()=>goPage(has?cur:firstId)},h('span.ni',null,icon(ic)),h('span.label',null,title),h('span.chev',null,icon('chevron'))));
   }
-  state.navAuto=cur;
   NAVLAST.forEach(id=>items.push(mkItem(id)));
   items.push(h('div.card-adapter',null,h('span.dot'+(state.up?'.up':'')),state.adapter||'กำลังตรวจการ์ดเครือข่าย…',
     (state.wd.on||state.mon.on)&&h('div',{style:'margin-top:6px;color:var(--ok)'},'ทำงานเบื้องหลัง: '+[state.wd.on&&'ต่อ Wi-Fi',state.mon.on&&'บันทึกเน็ต'].filter(Boolean).join(' · '))));
@@ -1567,7 +1585,13 @@ function onLine(line){
   else if(type==='UPDDL'){ state.updl={st:f[0],tag:f[1],msg:f[2]}; state.updBusy=false; if(f[0]==='ok'){ toast('กำลังติดตั้ง '+f[1]+' …'); send({cmd:'upd_apply'}); } else toast(f[2],'bad'); if(state.page==='settings') render(); }
   else if(type==='LINK'){ state.link={mode:f[0],kind:f[1],name:f[2]}; }
   else if(type==='LADP'){ state.ladp[f[0]]={name:f[1],desc:f[2],status:f[3],speed:f[4],duplex:f[5]}; }
-  else if(type==='UPD'){ state.upd={cur:f[0],latest:f[1],url:'',newer:f[3]==='1',err:f[4]||''}; const quiet=state.updSilent; state.updSilent=false; if(state.upd.newer&&!state.updBusy&&(!quiet||state.updAsked!==state.upd.latest)){ state.updAsked=state.upd.latest; askUpdate(); } if(state.page==='settings') render(); }
+  else if(type==='UPD'){ state.upd={cur:f[0],latest:f[1],url:'',newer:f[3]==='1',err:f[4]||''}; const quiet=state.updSilent; state.updSilent=false;
+    if(state.upd.newer&&!state.updBusy){
+      state.updAsked=state.upd.latest;
+      if(quiet){ state.updBusy=true; state.updl=null; toast('พบเวอร์ชันใหม่ '+state.upd.latest+' กำลังอัปเดตให้อัตโนมัติ…'); run('upd_install'); }
+      else askUpdate();
+    }
+    if(state.page==='settings') render(); }
   else if(type==='TWEAK') state.tweaks.push({id:f[0],group:f[1],name:f[2],risk:f[3],desc:f[4]});
   else if(type==='STATUS') state.status[f[0]]=f[1]==='1';
   else if(type==='SUPPORT') state.support[f[0]]={ok:f[1]==='1',why:f[2]||''};
@@ -1616,6 +1640,8 @@ if(host) host.addEventListener('message',e=>{
   else if(m.t==='rejected'){ state.busy=false; paintBusy(); }
   else if(m.t==='autostart'){ state.autostart=m.s==='on'; if(state.page==='settings') render(); }
   else if(m.t==='bg'){ applyBgImage(m.s); if(state.page==='settings') render(); }
+  else if(m.t==='picked_vpn'){ const files=(m.files||[]).map(x=>({__native:true,name:x.name,size:x.size||0,text:x.text!=null?x.text:null,b64:x.b64||''})); if(!files.length) toast('ไม่ได้เลือกไฟล์','warn'); else importOvpn(files); }
+  else if(m.t==='bg_pick_err'){ toast(m.s||'เลือกรูปไม่สำเร็จ','bad'); }
   else if(m.t==='vpn_installed'){ if(m.s==='ok') toast('ติดตั้ง OpenVPN แล้ว'); else toast('ติดตั้ง OpenVPN ไม่สำเร็จ','bad'); run('vpn_env'); }
   else if(m.t==='vpn_end'){ if(state.vpn.st!=='idle'&&state.vpn.st!=='autherr'&&state.vpn.st!=='error'){ state.vpn.st='idle'; state.vpn.pub=''; state.vpn.ip=''; } renderNav(); if(state.page==='vpn') render(); }
   else if(m.t==='mon_end'){ if(state.mon.on){ state.mon.on=false; if(state.page==='quality'&&!state.busy) render(); } }
@@ -1638,9 +1664,9 @@ renderNav(); render(true); drawerHead();
   if(state.chk.watchdog!==undefined){ clearInterval(t); if(state.chk.watchdog===1&&!state.wd.on){ state.wd.on=true; state.wd.state='start'; send({cmd:'wd_start',a1:state.wd.interval}); renderNav(); } } },600); setTimeout(()=>clearInterval(t),30000); })();
 
 (function(){
-  const P=window.__prefs||{}, day=String(Math.floor(Date.now()/864e5));
+  const P=window.__prefs||{};
   setTimeout(()=>run('ks_recover'),1500); setTimeout(()=>run('vpn_guifix'),4000);
-  if(P['update.auto']!=='0'&&P['update.last']!==day){
-    setTimeout(()=>{ P['update.last']=day; send({cmd:'pref',key:'update.last',val:day}); state.updSilent=true; run('upd_check'); },5000);
+  if(P['update.auto']!=='0'){
+    setTimeout(()=>{ state.updSilent=true; run('upd_check'); },5000);
   }
 })();

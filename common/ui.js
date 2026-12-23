@@ -89,14 +89,17 @@ function getTheme(){
   if(t) return t;
   return (window.matchMedia&&matchMedia('(prefers-color-scheme: light)').matches)?'light':'dark';
 }
+const AMB_THEMES=new Set(['aurora','blueprint','borealis','jade','terracotta','effanfucklefan','ember','skylight','glass','lagoon','lavalamp','lxzp','madium','obsidian','olemad','paper','pearl','phosphor','silk','sirmeme','vaehz','velvet','weao','zerodetections']);
 function setTheme(t){
   document.documentElement.dataset.theme=t;
+  document.documentElement.dataset.amb=AMB_THEMES.has(t)?'glow':'';
   if(window.__prefs) window.__prefs.theme=t;
   try{ localStorage.setItem('theme',t); }catch(e){}
   try{ if(window.chrome&&chrome.webview) chrome.webview.postMessage(JSON.stringify({cmd:'pref',key:'theme',val:t})); }catch(e){}
 }
 function currentTheme(){ return document.documentElement.dataset.theme||getTheme(); }
 document.documentElement.dataset.theme=getTheme();
+document.documentElement.dataset.amb=AMB_THEMES.has(getTheme())?'glow':'';
 ICONS.sun='M12 8a4 4 0 1 0 0 8 4 4 0 0 0 0-8M12 2v2M12 20v2M2 12h2M20 12h2M5 5l1.500 1.500M17.500 17.500 19 19M19 5l-1.500 1.500M6.500 17.500 5 19';
 ICONS.moon='M20 14.500A8.500 8.500 0 1 1 9.500 4a7 7 0 0 0 10.500 10.500';
 ICONS.history='M3 12a9 9 0 1 0 3-6.700L3 8M3 3v5h5M12 7v5l3 2';
