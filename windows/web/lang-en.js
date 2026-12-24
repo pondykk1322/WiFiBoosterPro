@@ -21,6 +21,8 @@ window.__EN={
 "เงาและมิติบนการ์ดต่างๆ เพื่อให้แผงดูไม่แบนเกินไป":"Shadows and depth on cards so panels don't look flat",
 "เอฟเฟกต์เลื่อนเมาส์":"Mouse-glow effect",
 "แสงนวลตามเมาส์เมื่อชี้ที่การ์ดและปุ่ม ปิดเพื่อให้หน้าตาเรียบคลาสสิก":"A soft glow that follows your mouse over cards and buttons; turn off for a flatter classic look",
+"เอฟเฟกต์ภาพขยับพื้นหลัง":"Moving background effect",
+"แสงไล่สีลอยตัวเบา ๆ ไหวช้า ๆ อยู่ด้านหลังเนื้อหาตามสีของธีมที่เลือก ปิดได้ถ้าไม่ต้องการ":"A soft drifting color glow behind the content, matching your theme's colors; turn off if you don't want it",
 "ลดภาพเคลื่อนไหว":"Reduce motion",
 "ปิดภาพเคลื่อนไหว ทรานซิชัน และพื้นหลังเคลื่อนไหวทั้งหมด เบาลงบนพีซีที่ซ้ำ":"Turns off animations, transitions and animated backgrounds — lighter on older PCs",
 "ผลการทำงานล่าสุด: ":"Latest result: ",

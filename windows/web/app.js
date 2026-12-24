@@ -41,7 +41,7 @@ const PAGES = [
   ['settings','gear','ตั้งค่า','ธีม การทำงานเบื้องหลัง และข้อมูลโปรแกรม']
 ];
 const NAVGROUPS = [['network','เครือข่าย','globe',['dns','vpn','ipv4','profiles','lan','devices']],['tune','ปรับแต่ง','sliders',['tweaks','driver','traffic']],['check','ตรวจสอบ','gauge',['health','diag','speed','bloat','quality']],['sys','เครื่องมือ','tool',['phone','tools']]];
-const APPVER=(window.__prefs&&window.__prefs.ver)||'5.8.0';
+const APPVER=(window.__prefs&&window.__prefs.ver)||'5.8.1';
 const NAVTOP=['quick'], NAVLAST=['settings'];
 let navOpen=(()=>{ try{ return new Set(JSON.parse(localStorage.getItem('wb_nav')||'null')||['network']); }catch(e){ return new Set(['network']); } })();
 function navSave(){ try{ localStorage.setItem('wb_nav',JSON.stringify([...navOpen])); }catch(e){} }
@@ -989,6 +989,7 @@ function fxApply(){
   d.classList.toggle('flat',P['fx.depth']==='0');
   d.classList.toggle('no-glow',P['fx.glow']==='0');
   d.classList.toggle('reduce-motion',P['fx.motion']==='1');
+  if(window.ambApply) ambApply();
 }
 function fxTabView(){
   const P=window.__prefs||{};
@@ -1000,6 +1001,7 @@ function fxTabView(){
   return h('div.list',null,
     mk('fx.depth',false,'เงาและไฮไลต์บาง ๆ','เงาและมิติบนการ์ดต่างๆ เพื่อให้แผงดูไม่แบนเกินไป','copy'),
     mk('fx.glow',false,'เอฟเฟกต์เลื่อนเมาส์','แสงนวลตามเมาส์เมื่อชี้ที่การ์ดและปุ่ม ปิดเพื่อให้หน้าตาเรียบคลาสสิก','mouse'),
+    mk('fx.amb',false,'เอฟเฟกต์ภาพขยับพื้นหลัง','แสงไล่สีลอยตัวเบา ๆ ไหวช้า ๆ อยู่ด้านหลังเนื้อหาตามสีของธีมที่เลือก ปิดได้ถ้าไม่ต้องการ','image'),
     mk('fx.motion',true,'ลดภาพเคลื่อนไหว','ปิดภาพเคลื่อนไหว ทรานซิชัน และพื้นหลังเคลื่อนไหวทั้งหมด เบาลงบนพีซีที่ซ้ำ','pulse'));
 }
 function appearanceView(){
@@ -1041,8 +1043,8 @@ function settingsView(){
       row('file','โฟลเดอร์ไฟล์สำรอง','ค่า registry เดิมที่สำรองไว้ก่อนปรับแต่ง',btn('เปิด',()=>run('backupdir'),'small')))]],
   ];
   const cat=CATS.find(c=>c[0]===state.setCat)||CATS[0];
-  const nav=h('div.setnav',null,CATS.map(c=>h('button'+(c[0]===cat[0]?'.on':''),{onclick:()=>{state.setCat=c[0];render();}},h('span.i',null,icon(c[1])),c[2])));
-  return [h('div.setwrap',null,nav,h('div.setbody',null,cat[3]()))];
+  const tabs=h('div.seg',{role:'tablist'},CATS.map(c=>h('button'+(c[0]===cat[0]?'.on':''),{onclick:()=>{state.setCat=c[0];render();}},h('span.ico',null,icon(c[1])),h('span',null,c[2]))));
+  return [h('div.bar',{style:'margin-bottom:14px'},tabs),cat[3]()];
 }
 
 /* ---------- หน้าต่างๆ ---------- */
@@ -1297,7 +1299,6 @@ const VIEWS = {
       h('div.stat',null,h('span.ico'+(state.wd.on?'.ok':''),null,icon('shield')),h('div',null,h('b',null,'ต่อเน็ตอัตโนมัติ'),h('small',null,state.wd.on?'เปิดอยู่':'ปิดอยู่'))),
       h('div.stat',null,h('span.ico',null,icon('sliders')),h('div',null,h('b',null,'เครื่องนี้ปรับได้'),h('small',null,supT?supN+' จาก '+supT+' รายการ':'กำลังตรวจ…'))));
     return [hero, stats,
-      h('h2',null,'เช็คลิสต์: ทำครบหรือยัง'), checklistView(),
       h('h2',null,'โหมดตามการใช้งาน'), tiles(QUICK),
       h('h2',null,'เมื่อมีปัญหา'), rows(RECOVER)];
   },
@@ -1535,7 +1536,7 @@ function renderNav(){
   for(const [gid,title,ic,ids] of NAVGROUPS){
     const has=ids.includes(cur);
     const firstId=ids[0];
-    items.push(h('button.item.navcat'+(has?'.on':''),{title,onclick:()=>goPage(has?cur:firstId)},h('span.ni',null,icon(ic)),h('span.label',null,title),h('span.chev',null,icon('chevron'))));
+    items.push(h('button.item.navcat'+(has?'.on':''),{title,onclick:()=>goPage(has?cur:firstId)},h('span.ni',null,icon(ic)),h('span.label',null,title)));
   }
   NAVLAST.forEach(id=>items.push(mkItem(id)));
   items.push(h('div.card-adapter',null,h('span.dot'+(state.up?'.up':'')),state.adapter||'กำลังตรวจการ์ดเครือข่าย…',
