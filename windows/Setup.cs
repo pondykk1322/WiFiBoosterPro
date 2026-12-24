@@ -18,7 +18,7 @@ using Microsoft.Win32;
 
 [assembly: AssemblyTitle("WiFi Booster Pro Setup")]
 [assembly: AssemblyProduct("WiFi Booster Pro")]
-[assembly: AssemblyVersion("5.8.1.0")]
+[assembly: AssemblyVersion("5.8.3.0")]
 
 namespace WiFiBoosterSetup
 {
