@@ -17,7 +17,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: AssemblyTitle("WiFi Booster Pro")]
 [assembly: AssemblyProduct("WiFi Booster Pro")]
-[assembly: AssemblyVersion("5.8.3.0")]
+[assembly: AssemblyVersion("5.8.5.0")]
 
 namespace WiFiBooster
 {
@@ -85,6 +85,8 @@ namespace WiFiBooster
         bool busy, loaded;
         readonly Dictionary<string, Process> bg = new Dictionary<string, Process>();
         readonly object wdLock = new object();
+        readonly HashSet<string> bgStopping = new HashSet<string>();
+        readonly Dictionary<string, string> bgInterval = new Dictionary<string, string>();
 
         NotifyIcon tray;
         [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
@@ -864,11 +866,32 @@ namespace WiFiBooster
                 if (bg.TryGetValue(key, out old) && old != null && !old.HasExited) return;
                 if (raw != null) interval = raw;
                 else if (interval == null || !Regex.IsMatch(interval, "^[0-9]{1,3}$")) interval = "10";
+                if (key == "wd") bgInterval["wd"] = interval;
                 Process proc = new Process();
                 proc.StartInfo = EngineInfo(action, interval, "");
                 proc.OutputDataReceived += delegate(object o, DataReceivedEventArgs e) { if (e.Data != null) Send("line", e.Data); };
                 proc.EnableRaisingEvents = true;
-                proc.Exited += delegate { Post(key + "_end", "", true); };
+                proc.Exited += delegate
+                {
+                    bool stopping;
+                    lock (wdLock) { stopping = bgStopping.Remove(key); }
+                    // ระบบต่อเน็ตอัตโนมัติ (watchdog): ถ้ากระบวนการพื้นหลังหยุดเองกะทันหัน (ไม่ใช่เพราะผู้ใช้กดปิด)
+                    // ให้เริ่มใหม่ให้อัตโนมัติ ไม่ต้องให้ผู้ใช้กดเปิดเองอีกครั้ง ตามที่ขอให้ "ไม่ต้องปิดเอง"
+                    if (key == "wd" && !stopping)
+                    {
+                        Send("line", "🛡 ระบบต่อเน็ตอัตโนมัติหยุดกะทันหัน กำลังเริ่มใหม่ให้อัตโนมัติ…");
+                        string iv;
+                        if (!bgInterval.TryGetValue("wd", out iv) || iv == null) iv = "30";
+                        System.Threading.Timer t = null;
+                        t = new System.Threading.Timer(delegate
+                        {
+                            try { StartBg("wd", "wd_run", iv); } catch (Exception) { }
+                            t.Dispose();
+                        }, null, 3000, System.Threading.Timeout.Infinite);
+                        return;
+                    }
+                    Post(key + "_end", "", true);
+                };
                 try
                 {
                     proc.Start();
@@ -886,6 +909,7 @@ namespace WiFiBooster
         {
             lock (wdLock)
             {
+                bgStopping.Add(key);
                 Process p;
                 try { if (bg.TryGetValue(key, out p) && p != null && !p.HasExited) p.Kill(); } catch (Exception) { }
                 bg.Remove(key);

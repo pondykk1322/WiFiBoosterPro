@@ -41,7 +41,7 @@ const PAGES = [
   ['settings','gear','ตั้งค่า','ธีม การทำงานเบื้องหลัง และข้อมูลโปรแกรม']
 ];
 const NAVGROUPS = [['network','เครือข่าย','globe',['dns','vpn','ipv4','profiles','lan','devices']],['tune','ปรับแต่ง','sliders',['tweaks','driver','traffic']],['check','ตรวจสอบ','gauge',['health','diag','speed','bloat','quality']],['sys','เครื่องมือ','tool',['phone','tools']]];
-const APPVER=(window.__prefs&&window.__prefs.ver)||'5.8.3';
+const APPVER=(window.__prefs&&window.__prefs.ver)||'5.8.5';
 const NAVTOP=['quick'], NAVLAST=['settings'];
 let navOpen=(()=>{ try{ return new Set(JSON.parse(localStorage.getItem('wb_nav')||'null')||['network']); }catch(e){ return new Set(['network']); } })();
 function navSave(){ try{ localStorage.setItem('wb_nav',JSON.stringify([...navOpen])); }catch(e){} }
@@ -1043,7 +1043,7 @@ function settingsView(){
       row('file','โฟลเดอร์ไฟล์สำรอง','ค่า registry เดิมที่สำรองไว้ก่อนปรับแต่ง',btn('เปิด',()=>run('backupdir'),'small')))]],
   ];
   const cat=CATS.find(c=>c[0]===state.setCat)||CATS[0];
-  const tabs=h('div.seg',{role:'tablist'},CATS.map(c=>h('button'+(c[0]===cat[0]?'.on':''),{onclick:()=>{state.setCat=c[0];render();}},h('span.ico',null,icon(c[1])),h('span',null,c[2]))));
+  const tabs=h('div.seg.cattabs',{role:'tablist'},CATS.map(c=>h('button'+(c[0]===cat[0]?'.on':''),{onclick:()=>{state.setCat=c[0];render();}},h('span.ico',null,icon(c[1])),h('span',null,c[2]))));
   return [h('div.bar',{style:'margin-bottom:14px'},tabs),cat[3]()];
 }
 
