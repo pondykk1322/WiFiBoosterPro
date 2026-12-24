@@ -91,7 +91,8 @@ function getTheme(){
 }
 function ambApply(){
   const P=window.__prefs||{};
-  document.documentElement.dataset.amb=(P['fx.amb']!=='0')?'glow':'';
+  const hasBg=P['bg.on']==='1';
+  document.documentElement.dataset.amb=(!hasBg&&P['fx.amb']!=='0')?'glow':'';
 }
 function setTheme(t){
   document.documentElement.dataset.theme=t;
