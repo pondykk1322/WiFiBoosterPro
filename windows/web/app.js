@@ -41,12 +41,12 @@ const PAGES = [
   ['settings','gear','ตั้งค่า','ธีม การทำงานเบื้องหลัง และข้อมูลโปรแกรม']
 ];
 const NAVGROUPS = [['network','เครือข่าย','globe',['dns','vpn','ipv4','profiles','lan','devices']],['tune','ปรับแต่ง','sliders',['tweaks','driver','traffic']],['check','ตรวจสอบ','gauge',['health','diag','speed','bloat','quality']],['sys','เครื่องมือ','tool',['phone','tools']]];
-const APPVER=(window.__prefs&&window.__prefs.ver)||'5.8.6';
+const APPVER=(window.__prefs&&window.__prefs.ver)||'5.8.7';
 const NAVTOP=['quick'], NAVLAST=['settings'];
 let navOpen=(()=>{ try{ return new Set(JSON.parse(localStorage.getItem('wb_nav')||'null')||['network']); }catch(e){ return new Set(['network']); } })();
 function navSave(){ try{ localStorage.setItem('wb_nav',JSON.stringify([...navOpen])); }catch(e){} }
 let _lg=0;
-function wbLogo(){ _lg++; const k='lg'+_lg; const d=document.createElement('div'); d.innerHTML='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="'+k+'" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5b7cff"/><stop offset=".55" stop-color="#2aa7f0"/><stop offset="1" stop-color="#1fe0d0"/></linearGradient><radialGradient id="'+k+'s" cx=".3" cy=".15" r=".9"><stop offset="0" stop-color="#fff" stop-opacity=".45"/><stop offset=".6" stop-color="#fff" stop-opacity="0"/></radialGradient></defs><rect width="64" height="64" rx="18" fill="url(#'+k+')"/><rect width="64" height="64" rx="18" fill="url(#'+k+'s)"/><g fill="none" stroke="#fff" stroke-width="4.6" stroke-linecap="round"><path class="w1" d="M10.5 25.5a30 30 0 0 1 43 0" opacity=".55"/><path class="w2" d="M17 32a21 21 0 0 1 30 0" opacity=".8"/><path class="w3" d="M23.5 38.5a12 12 0 0 1 17 0"/></g><path class="bolt" d="M34.5 41.5 27 52.5h5l-1.8 8.5L40 49h-5.2l2.3-7.5z" fill="#fff" transform="translate(0 -3)"/></svg>'; return d.firstChild; }
+function wbLogo(){ _lg++; const k='lg'+_lg; const d=document.createElement('div'); d.innerHTML='<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="'+k+'" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="var(--blue)"/><stop offset=".55" stop-color="color-mix(in srgb,var(--blue) 50%,var(--cyan))"/><stop offset="1" stop-color="var(--cyan)"/></linearGradient><radialGradient id="'+k+'s" cx=".3" cy=".15" r=".9"><stop offset="0" stop-color="#fff" stop-opacity=".45"/><stop offset=".6" stop-color="#fff" stop-opacity="0"/></radialGradient></defs><rect width="64" height="64" rx="18" fill="url(#'+k+')"/><rect width="64" height="64" rx="18" fill="url(#'+k+'s)"/><g fill="none" stroke="#fff" stroke-width="4.6" stroke-linecap="round"><path class="w1" d="M10.5 25.5a30 30 0 0 1 43 0" opacity=".55"/><path class="w2" d="M17 32a21 21 0 0 1 30 0" opacity=".8"/><path class="w3" d="M23.5 38.5a12 12 0 0 1 17 0"/></g><path class="bolt" d="M34.5 41.5 27 52.5h5l-1.8 8.5L40 49h-5.2l2.3-7.5z" fill="#fff" transform="translate(0 -3)"/></svg>'; return d.firstChild; }
 const MODES = [['balanced','สมดุล'],['game','เล่นเกม'],['stable','แก้หลุดบ่อย'],['save','ประหยัดเน็ต']];
 /* [action, icon, ชื่อ, คำอธิบาย, ข้อความยืนยัน(ถ้ามี)] */
 const QUICK = [
@@ -914,53 +914,68 @@ function ramEnableAll(){
   render();
 }
 /* ===== รูปลักษณ์: ธีม / พื้นหลัง / เอฟเฟกต์ ===== */
+/* a:1 = ธีมนี้มีเอฟเฟกต์ภาพขยับพื้นหลังให้เลือกใช้ (ตรงตามข้อมูลต้นฉบับ "ambient" ในไฟล์ธีมที่ผู้ใช้ส่งมา) */
 const THEMES=[
-  {id:'dark',name:'เข้ม (ค่าเริ่มต้น)',bg:'#0b1222',panel:'#121b31',c:['#4c7dff','#35d0e0','#43d69a']},
-  {id:'light',name:'สว่าง',bg:'#f3f6fc',panel:'#ffffff',c:['#3f6df0','#0f9fb3','#13935f']},
-  {id:'aurora',name:'Aurora',bg:'#03101A',panel:'#08202B',c:['#3FE0A6','#9BE8F0','#C4B5FD']},
-  {id:'blueprint',name:'Blueprint',bg:'#0B2A5B',panel:'#0F3268',c:['#FFFFFF','#9FE7FF','#FFD58A']},
-  {id:'borealis',name:'Borealis',bg:'#040816',panel:'#0B1330',c:['#2EE6A0','#C79BFF','#FF9EC7']},
-  {id:'catppuccinlatte',name:'Catppuccin Latte',bg:'#EFF1F5',panel:'#FFFFFF',c:['#8839EF','#40A02B','#FE640B']},
-  {id:'catppuccinmocha',name:'Catppuccin Mocha',bg:'#1E1E2E',panel:'#26263A',c:['#CBA6F7','#A6E3A1','#FAB387']},
-  {id:'jade',name:'Jade',bg:'#212121',panel:'#2A2A2A',c:['#10A37F','#00A67D','#DF3079']},
-  {id:'terracotta',name:'Terracotta',bg:'#1F1E1C',panel:'#262523',c:['#D97757','#A5B88A','#E3A869']},
-  {id:'dracula',name:'Dracula',bg:'#1E1F29',panel:'#282A36',c:['#BD93F9','#F1FA8C','#BD93F9']},
-  {id:'effanfucklefan',name:'Effan Fucklefan',bg:'#0E0B09',panel:'#1A1512',c:['#E0A458','#C9B27C','#E7B98A']},
-  {id:'ember',name:'Ember',bg:'#0E0403',panel:'#1A0806',c:['#FF7417','#FFC66D','#FF6B6B']},
-  {id:'everforest',name:'Everforest',bg:'#232A2E',panel:'#2D353B',c:['#A7C080','#A7C080','#D699B6']},
-  {id:'skylight',name:'Skylight',bg:'#131314',panel:'#1E1F20',c:['#8AB4F8','#81C995','#F6AEA9']},
-  {id:'glass',name:'Glass',bg:'#090A0C',panel:'#15171B',c:['#E8ECF2','#9BE5BE','#FFD09E']},
-  {id:'graphite',name:'Graphite',bg:'#1B1B1B',panel:'#222224',c:['#FFFFFF','#D4A088','#B8D0AA']},
-  {id:'gruvboxdark',name:'Gruvbox Dark',bg:'#1D2021',panel:'#282828',c:['#FABD2F','#B8BB26','#D3869B']},
-  {id:'kanagawa',name:'Kanagawa',bg:'#1F1F28',panel:'#2A2A37',c:['#7E9CD8','#98BB6C','#D27E99']},
-  {id:'lagoon',name:'Lagoon',bg:'#021A22',panel:'#06303A',c:['#3DE0D0','#9EF0B6','#FFD27A']},
-  {id:'lavalamp',name:'Lava Lamp',bg:'#10031A',panel:'#1C0828',c:['#FF8A2A','#FFD15C','#FF9ECF']},
-  {id:'lxzp',name:'Lxzp',bg:'#14181B',panel:'#1D2226',c:['#EA596E','#E6AAAA','#F2B880']},
-  {id:'madiumclassic',name:'Madium Classic',bg:'#0D0D0D',panel:'#141414',c:['#FFFFFF','#CE9178','#B5CEA8']},
-  {id:'madium',name:'Madium',bg:'#0D0E11',panel:'#15171C',c:['#F3F4F6','#8CE0B0','#F5BE7A']},
-  {id:'midnight',name:'Midnight',bg:'#0d1117',panel:'#161b22',c:['#4493f8','#a5d6ff','#79c0ff']},
-  {id:'nebula',name:'Nebula',bg:'#05030F',panel:'#100A24',c:['#FF6FA3','#FFC9A3','#C79BFF']},
-  {id:'nord',name:'Nord',bg:'#2e3440',panel:'#3b4252',c:['#88c0d0','#a3be8c','#b48ead']},
-  {id:'obsidian',name:'Obsidian',bg:'#0A0A0B',panel:'#151517',c:['#E4E4E7','#A8A8B3','#D6D6DE']},
-  {id:'olemad',name:'Olemad',bg:'#12131D',panel:'#1B1D2B',c:['#8E9CF0','#E9BA9B','#E0787A']},
-  {id:'paper',name:'Paper',bg:'#F4EEE2',panel:'#FBF7EF',c:['#A8392A','#3D6B3A','#8A5A12']},
-  {id:'pearl',name:'Pearl',bg:'#F4F4F7',panel:'#FFFFFF',c:['#18181B','#0F766E','#B45309']},
-  {id:'phosphor',name:'Phosphor',bg:'#0A0702',panel:'#151006',c:['#FFB000','#FFB000','#FFF0C8']},
-  {id:'ros',name:'Rosé',bg:'#191724',panel:'#1f1d2e',c:['#ebbcba','#f6c177','#c4a7e7']},
-  {id:'silk',name:'Silk',bg:'#0A0818',panel:'#15112B',c:['#F2A9CF','#C3B1F5','#FFC3A8']},
-  {id:'sirmeme',name:'Sir Meme',bg:'#0C0516',panel:'#160A26',c:['#FC33D7','#8CF85A','#6FC3FF']},
-  {id:'tokyonight',name:'Tokyo Night',bg:'#1A1B26',panel:'#24283B',c:['#7AA2F7','#9ECE6A','#FF9E64']},
-  {id:'vaehz',name:'Vaehz',bg:'#0B0620',panel:'#140B33',c:['#FF3DF5','#C7A6FF','#FF8AD8']},
-  {id:'velvet',name:'Velvet',bg:'#14070F',panel:'#22101A',c:['#E9A97B','#E9C27B','#F5A07A']},
-  {id:'vesper',name:'Vesper',bg:'#101010',panel:'#181818',c:['#FFC799','#99FFE4','#FFC799']},
-  {id:'weao',name:'WEAO',bg:'#0B0909',panel:'#151213',c:['#3EDD54','#6FE47F','#F5A8AB']},
-  {id:'zerodetections',name:'Zerodetections',bg:'#0B1020',panel:'#131A30',c:['#E23B4B','#B4AED6','#F29AA1']},
+  {id:'dark',name:'เข้ม (ค่าเริ่มต้น)',bg:'#0b1222',panel:'#121b31',c:['#4c7dff','#35d0e0','#43d69a'],a:1},
+  {id:'light',name:'สว่าง',bg:'#f3f6fc',panel:'#ffffff',c:['#3f6df0','#0f9fb3','#13935f'],a:1},
+  {id:'aurora',name:'Aurora',bg:'#03101A',panel:'#08202B',c:['#3FE0A6','#9BE8F0','#C4B5FD'],a:1},
+  {id:'blueprint',name:'Blueprint',bg:'#0B2A5B',panel:'#0F3268',c:['#FFFFFF','#9FE7FF','#FFD58A'],a:1},
+  {id:'borealis',name:'Borealis',bg:'#040816',panel:'#0B1330',c:['#2EE6A0','#C79BFF','#FF9EC7'],a:1},
+  {id:'catppuccinlatte',name:'Catppuccin Latte',bg:'#EFF1F5',panel:'#FFFFFF',c:['#8839EF','#40A02B','#FE640B'],a:0},
+  {id:'catppuccinmocha',name:'Catppuccin Mocha',bg:'#1E1E2E',panel:'#26263A',c:['#CBA6F7','#A6E3A1','#FAB387'],a:0},
+  {id:'jade',name:'Jade',bg:'#212121',panel:'#2A2A2A',c:['#10A37F','#00A67D','#DF3079'],a:1},
+  {id:'terracotta',name:'Terracotta',bg:'#1F1E1C',panel:'#262523',c:['#D97757','#A5B88A','#E3A869'],a:1},
+  {id:'dracula',name:'Dracula',bg:'#1E1F29',panel:'#282A36',c:['#BD93F9','#F1FA8C','#BD93F9'],a:0},
+  {id:'effanfucklefan',name:'Effan Fucklefan',bg:'#0E0B09',panel:'#1A1512',c:['#E0A458','#C9B27C','#E7B98A'],a:1},
+  {id:'ember',name:'Ember',bg:'#0E0403',panel:'#1A0806',c:['#FF7417','#FFC66D','#FF6B6B'],a:1},
+  {id:'everforest',name:'Everforest',bg:'#232A2E',panel:'#2D353B',c:['#A7C080','#A7C080','#D699B6'],a:0},
+  {id:'skylight',name:'Skylight',bg:'#131314',panel:'#1E1F20',c:['#8AB4F8','#81C995','#F6AEA9'],a:1},
+  {id:'glass',name:'Glass',bg:'#090A0C',panel:'#15171B',c:['#E8ECF2','#9BE5BE','#FFD09E'],a:1},
+  {id:'graphite',name:'Graphite',bg:'#1B1B1B',panel:'#222224',c:['#FFFFFF','#D4A088','#B8D0AA'],a:0},
+  {id:'gruvboxdark',name:'Gruvbox Dark',bg:'#1D2021',panel:'#282828',c:['#FABD2F','#B8BB26','#D3869B'],a:0},
+  {id:'kanagawa',name:'Kanagawa',bg:'#1F1F28',panel:'#2A2A37',c:['#7E9CD8','#98BB6C','#D27E99'],a:0},
+  {id:'lagoon',name:'Lagoon',bg:'#021A22',panel:'#06303A',c:['#3DE0D0','#9EF0B6','#FFD27A'],a:1},
+  {id:'lavalamp',name:'Lava Lamp',bg:'#10031A',panel:'#1C0828',c:['#FF8A2A','#FFD15C','#FF9ECF'],a:1},
+  {id:'lxzp',name:'Lxzp',bg:'#14181B',panel:'#1D2226',c:['#EA596E','#E6AAAA','#F2B880'],a:1},
+  {id:'madiumclassic',name:'Madium Classic',bg:'#0D0D0D',panel:'#141414',c:['#FFFFFF','#CE9178','#B5CEA8'],a:0},
+  {id:'madium',name:'Madium',bg:'#0D0E11',panel:'#15171C',c:['#F3F4F6','#8CE0B0','#F5BE7A'],a:1},
+  {id:'midnight',name:'Midnight',bg:'#0d1117',panel:'#161b22',c:['#4493f8','#a5d6ff','#79c0ff'],a:0},
+  {id:'nebula',name:'Nebula',bg:'#05030F',panel:'#100A24',c:['#FF6FA3','#FFC9A3','#C79BFF'],a:1},
+  {id:'nord',name:'Nord',bg:'#2e3440',panel:'#3b4252',c:['#88c0d0','#a3be8c','#b48ead'],a:0},
+  {id:'obsidian',name:'Obsidian',bg:'#0A0A0B',panel:'#151517',c:['#E4E4E7','#A8A8B3','#D6D6DE'],a:1},
+  {id:'olemad',name:'Olemad',bg:'#12131D',panel:'#1B1D2B',c:['#8E9CF0','#E9BA9B','#E0787A'],a:1},
+  {id:'paper',name:'Paper',bg:'#F4EEE2',panel:'#FBF7EF',c:['#A8392A','#3D6B3A','#8A5A12'],a:1},
+  {id:'pearl',name:'Pearl',bg:'#F4F4F7',panel:'#FFFFFF',c:['#18181B','#0F766E','#B45309'],a:1},
+  {id:'phosphor',name:'Phosphor',bg:'#0A0702',panel:'#151006',c:['#FFB000','#FFB000','#FFF0C8'],a:1},
+  {id:'ros',name:'Rosé',bg:'#191724',panel:'#1f1d2e',c:['#ebbcba','#f6c177','#c4a7e7'],a:0},
+  {id:'silk',name:'Silk',bg:'#0A0818',panel:'#15112B',c:['#F2A9CF','#C3B1F5','#FFC3A8'],a:1},
+  {id:'sirmeme',name:'Sir Meme',bg:'#0C0516',panel:'#160A26',c:['#FC33D7','#8CF85A','#6FC3FF'],a:1},
+  {id:'tokyonight',name:'Tokyo Night',bg:'#1A1B26',panel:'#24283B',c:['#7AA2F7','#9ECE6A','#FF9E64'],a:0},
+  {id:'vaehz',name:'Vaehz',bg:'#0B0620',panel:'#140B33',c:['#FF3DF5','#C7A6FF','#FF8AD8'],a:1},
+  {id:'velvet',name:'Velvet',bg:'#14070F',panel:'#22101A',c:['#E9A97B','#E9C27B','#F5A07A'],a:1},
+  {id:'vesper',name:'Vesper',bg:'#101010',panel:'#181818',c:['#FFC799','#99FFE4','#FFC799'],a:0},
+  {id:'weao',name:'WEAO',bg:'#0B0909',panel:'#151213',c:['#3EDD54','#6FE47F','#F5A8AB'],a:1},
+  {id:'zerodetections',name:'Zerodetections',bg:'#0B1020',panel:'#131A30',c:['#E23B4B','#B4AED6','#F29AA1'],a:1},
 ];
+window.THEMES=THEMES;
+function thLum(hex){ const n=parseInt(hex.replace('#',''),16), r=(n>>16)&255, g=(n>>8)&255, b=n&255; return (0.299*r+0.587*g+0.114*b)/255; }
 function themeGallery(){
-  const cur=currentTheme();
-  return h('div.thgrid',null,THEMES.map(t=>h('button.thcard'+(cur===t.id?'.on':''),{style:'background:'+t.bg,onclick:()=>{setTheme(t.id);render();renderNav();}},
-    h('div.thprev',{style:'background:'+t.panel},t.c.map(col=>h('i',{style:'background:'+col}))),
-    h('div.thname',null,t.name,cur===t.id?icon('check'):null))));
+  const cur=currentTheme(), P=window.__prefs||{};
+  return h('div.thgrid',null,THEMES.map(t=>{
+    const on=cur===t.id;
+    const ambOn=P['amb.'+t.id]!=='0';
+    const fg=thLum(t.bg)>0.6?'#17181c':'#f3f4f8', fgMut=thLum(t.bg)>0.6?'#55585f':'#aeb2bd';
+    const toggleAccent=thLum(t.c[0])>0.85?(t.c[1]||t.c[0]):t.c[0];
+    const kids=[
+      h('div.thprev',{style:'background:'+t.panel},t.c.map((col,i)=>h('i',{style:'background:'+col+';width:'+(78-i*16)+'%'}))),
+      on?h('div.thsel',null,icon('check')):null,
+      h('div.thname',{style:'color:'+fg},t.name),
+    ];
+    if(t.a) kids.push(h('div.thamb',{style:'color:'+fgMut+';border-top-color:'+fgMut+'33;--blue:'+toggleAccent,onclick:e=>e.stopPropagation()},
+      h('span',null,'แบบเคลื่อนไหว'),
+      h('input.switch',{type:'checkbox',checked:ambOn,onchange:e=>{ const v=e.target.checked?'1':'0'; P['amb.'+t.id]=v; send({cmd:'pref',key:'amb.'+t.id,val:v}); if(on&&window.ambApply) ambApply(); }})));
+    return h('button.thcard'+(on?'.on':''),{style:'background:'+t.bg,onclick:()=>{setTheme(t.id);render();renderNav();}},kids);
+  }));
 }
 function applyBgImage(ext){
   const P=window.__prefs||{};

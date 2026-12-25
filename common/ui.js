@@ -92,7 +92,13 @@ function getTheme(){
 function ambApply(){
   const P=window.__prefs||{};
   const hasBg=P['bg.on']==='1';
-  document.documentElement.dataset.amb=(!hasBg&&P['fx.amb']!=='0')?'glow':'';
+  let themeHasAmb=true, themeAmbOn=true;
+  if(window.THEMES){
+    const t=window.THEMES.find(x=>x.id===currentTheme());
+    themeHasAmb=!!(t&&t.a);
+    themeAmbOn=P['amb.'+currentTheme()]!=='0';
+  }
+  document.documentElement.dataset.amb=(!hasBg&&P['fx.amb']!=='0'&&themeHasAmb&&themeAmbOn)?'glow':'';
 }
 function setTheme(t){
   document.documentElement.dataset.theme=t;
