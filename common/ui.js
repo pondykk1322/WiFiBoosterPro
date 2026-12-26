@@ -89,6 +89,50 @@ function getTheme(){
   if(t) return t;
   return (window.matchMedia&&matchMedia('(prefers-color-scheme: light)').matches)?'light':'dark';
 }
+/* ภาพเคลื่อนไหวพื้นหลังจริง ๆ (วาดด้วย canvas ไม่ใช่แค่ไล่สีนิ่ง ๆ) ลอยไหวให้เห็นชัดภายในไม่กี่วินาที
+   ใช้สีของธีมที่เลือกอยู่ (--blue/--cyan/--ok) เป็นก้อนแสงลอยตัวเบลอ ๆ หลายก้อน */
+let ambCanvas=null, ambCtx=null, ambRAF=null, ambBlobs=null, ambT0=0, ambStatic=false;
+function ambColor(name,fallback){ const v=getComputedStyle(document.documentElement).getPropertyValue(name).trim(); return v||fallback; }
+function ambBuildBlobs(){
+  const cols=[ambColor('--blue','#4c7dff'),ambColor('--cyan','#35d0e0'),ambColor('--ok','#43d69a')];
+  return cols.map((c,i)=>({color:c,phase:i*2.3,speed:.5+i*.17,rx:.22+i*.05,ry:.17+i*.06,baseX:.22+i*.3,baseY:.28+(i%2)*.4}));
+}
+function ambResize(){ if(!ambCanvas) return; ambCanvas.width=innerWidth; ambCanvas.height=innerHeight; }
+function ambDraw(ts){
+  if(!ambCanvas||!ambCtx) return;
+  if(!ambT0) ambT0=ts;
+  const t=(ts-ambT0)/1000, w=ambCanvas.width, hgt=ambCanvas.height;
+  ambCtx.clearRect(0,0,w,hgt);
+  ambCtx.filter='blur(60px)';
+  ambBlobs.forEach(b=>{
+    const x=(b.baseX+Math.sin(t*b.speed+b.phase)*b.rx)*w;
+    const y=(b.baseY+Math.cos(t*b.speed*.82+b.phase)*b.ry)*hgt;
+    const r=Math.min(w,hgt)*.34;
+    const g=ambCtx.createRadialGradient(x,y,0,x,y,r);
+    g.addColorStop(0,b.color+'59'); g.addColorStop(1,b.color+'00');
+    ambCtx.fillStyle=g; ambCtx.beginPath(); ambCtx.arc(x,y,r,0,Math.PI*2); ambCtx.fill();
+  });
+  if(!ambStatic) ambRAF=requestAnimationFrame(ambDraw);
+}
+function ambStop(){
+  if(ambRAF){ cancelAnimationFrame(ambRAF); ambRAF=null; }
+  if(ambCanvas){ ambCanvas.remove(); ambCanvas=null; ambCtx=null; }
+  window.removeEventListener('resize',ambResize);
+  ambT0=0;
+}
+function ambStart_(){
+  if(ambCanvas) return;
+  ambCanvas=document.createElement('canvas');
+  ambCanvas.id='ambCanvas';
+  ambCanvas.style.cssText='position:fixed;inset:0;z-index:-1;pointer-events:none';
+  document.body.prepend(ambCanvas);
+  ambCtx=ambCanvas.getContext('2d');
+  ambResize(); window.addEventListener('resize',ambResize);
+  ambBlobs=ambBuildBlobs();
+  ambStatic=document.documentElement.classList.contains('reduce-motion');
+  ambT0=0;
+  ambRAF=requestAnimationFrame(ambDraw);
+}
 function ambApply(){
   const P=window.__prefs||{};
   const hasBg=P['bg.on']==='1';
@@ -98,8 +142,16 @@ function ambApply(){
     themeHasAmb=!!(t&&t.a);
     themeAmbOn=P['amb.'+currentTheme()]!=='0';
   }
-  document.documentElement.dataset.amb=(!hasBg&&P['fx.amb']!=='0'&&themeHasAmb&&themeAmbOn)?'glow':'';
+  const on=(!hasBg&&P['fx.amb']!=='0'&&themeHasAmb&&themeAmbOn);
+  document.documentElement.dataset.amb=on?'glow':'';
+  ambStop();
+  if(on) ambStart_();
 }
+document.addEventListener('visibilitychange',()=>{
+  if(!ambCanvas) return;
+  if(document.hidden){ if(ambRAF){ cancelAnimationFrame(ambRAF); ambRAF=null; } }
+  else if(!ambStatic&&!ambRAF){ ambRAF=requestAnimationFrame(ambDraw); }
+});
 function setTheme(t){
   document.documentElement.dataset.theme=t;
   ambApply();

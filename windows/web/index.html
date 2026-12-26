@@ -2,7 +2,7 @@
 <html lang="th">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline' 'self' file:; script-src 'unsafe-inline' 'self' file:; img-src data: file:; font-src data:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline' 'self' file:; script-src 'unsafe-inline' 'self' file:; img-src data: file: https://wbpbg.local; font-src data:">
 <title>WiFi Booster Pro</title>
 <link rel="stylesheet" href="ui.css">
 <style>
@@ -60,13 +60,13 @@ header{margin-bottom:20px}
 .nttable td{padding:8px 12px;border-top:1px solid var(--line);vertical-align:middle}.nttable tbody tr{cursor:pointer;transition:background .15s}.nttable tbody tr:hover{background:var(--soft)}.nttable tr.sel{background:color-mix(in srgb,var(--blue) 13%,transparent)}
 .nttable td.num{font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--muted)}.nttable td.num.hot{color:var(--text);font-weight:600}
 .ntname{display:flex;align-items:center;gap:10px;min-width:150px}.ntname b{display:block;overflow:hidden;text-overflow:ellipsis;max-width:150px;white-space:nowrap}.ntname small{color:var(--muted);font-size:11.5px}
-.ntico{width:28px;height:28px;border-radius:8px;background:var(--grad);color:#fff;display:grid;place-items:center;font-weight:700;flex:none;overflow:hidden}.ntico.img{background:none}.ntico img{width:24px;height:24px}
+.ntico{width:28px;height:28px;border-radius:8px;background:var(--grad);color:var(--grad-ink,#fff);display:grid;place-items:center;font-weight:700;flex:none;overflow:hidden}.ntico.img{background:none}.ntico img{width:24px;height:24px}
 .ntlim{white-space:nowrap}.ntlim input[type=checkbox]{margin-right:6px;vertical-align:middle}
 input.ntnum{width:76px;min-height:34px;padding:4px 8px;border-radius:9px;background:var(--panel2);border:1px solid var(--line);user-select:text}input.ntnum:disabled{opacity:.45}
 .ntblk{min-width:84px;min-height:34px;border-radius:9px;border:1px solid var(--line);background:var(--panel2);font-weight:600;cursor:pointer;color:var(--ok)}.ntblk.deny{background:color-mix(in srgb,var(--bad) 13%,transparent);color:var(--bad);border-color:var(--bad)}.ntblk:disabled{opacity:.4;cursor:not-allowed}
 .nttable .dd{min-width:104px;min-height:34px;padding:4px 8px;font-size:12.5px;gap:6px}.nttable .dd span{white-space:nowrap}
 .ntempty{padding:26px;text-align:center;color:var(--muted)}
-.nttabs{display:flex;gap:6px;margin-bottom:12px}.nttabs button{padding:8px 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);font-weight:600;cursor:pointer}.nttabs button.on{background:var(--blue);border-color:var(--blue);color:#fff}
+.nttabs{display:flex;gap:6px;margin-bottom:12px}.nttabs button{padding:8px 16px;border-radius:10px;border:1px solid var(--line);background:var(--panel2);font-weight:600;cursor:pointer}.nttabs button.on{background:var(--blue);border-color:var(--blue);color:var(--grad-ink,#fff)}
 .ntdh{display:flex;align-items:center;gap:12px;margin-bottom:8px}.ntdh b{display:block;font-size:16px}.ntdh small{color:var(--muted)}
 .ntleg{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted)}.ntleg i{width:10px;height:10px;border-radius:50%;display:inline-block}.ntleg i.d{background:#43d69a}.ntleg i.u{background:#4c7dff;margin-left:8px}
 .ntcv{width:100%;height:170px;display:block;background:var(--panel2);border-radius:12px}
@@ -100,7 +100,7 @@ nav{gap:2px;background:linear-gradient(180deg,var(--nav),color-mix(in srgb,var(-
 .navh:hover{background:var(--soft)}.navh:active{transform:scale(.98)}
 .navh .gi{display:grid;place-items:center;width:30px;height:30px;border-radius:9px;background:var(--soft);color:var(--icoc);transition:background .25s,color .25s,transform .35s var(--ease)}
 .navh:hover .gi{transform:rotate(-8deg) scale(1.08)}
-.navg.act .navh .gi{background:var(--grad);color:#fff;box-shadow:0 4px 14px color-mix(in srgb,var(--blue) 33%,transparent)}
+.navg.act .navh .gi{background:var(--grad);color:var(--grad-ink,#fff);box-shadow:0 4px 14px color-mix(in srgb,var(--blue) 33%,transparent)}
 .navh .gt{flex:1;text-align:left}
 .navh .cnt{font-size:11.5px;color:var(--muted);background:var(--soft);padding:0 8px;border-radius:99px;line-height:1.7}
 .navh .chv{width:16px;height:16px;color:var(--muted);transition:transform .3s var(--ease)}

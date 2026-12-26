@@ -41,7 +41,7 @@ const PAGES = [
   ['settings','gear','ตั้งค่า','ธีม การทำงานเบื้องหลัง และข้อมูลโปรแกรม']
 ];
 const NAVGROUPS = [['network','เครือข่าย','globe',['dns','vpn','ipv4','profiles','lan','devices']],['tune','ปรับแต่ง','sliders',['tweaks','driver','traffic']],['check','ตรวจสอบ','gauge',['health','diag','speed','bloat','quality']],['sys','เครื่องมือ','tool',['phone','tools']]];
-const APPVER=(window.__prefs&&window.__prefs.ver)||'5.8.7';
+const APPVER=(window.__prefs&&window.__prefs.ver)||'5.8.8';
 const NAVTOP=['quick'], NAVLAST=['settings'];
 let navOpen=(()=>{ try{ return new Set(JSON.parse(localStorage.getItem('wb_nav')||'null')||['network']); }catch(e){ return new Set(['network']); } })();
 function navSave(){ try{ localStorage.setItem('wb_nav',JSON.stringify([...navOpen])); }catch(e){} }
@@ -985,7 +985,7 @@ function applyBgImage(ext){
   let layer=document.getElementById('bgImgLayer');
   if(!ext||!P['bg.dir']){ if(layer) layer.remove(); return; }
   if(!layer){ layer=document.createElement('div'); layer.id='bgImgLayer'; document.body.prepend(layer); }
-  const url='file:///'+encodeURI(P['bg.dir']+'/background.'+ext)+'?t='+Date.now();
+  const url=P['bg.dir']+'/background.'+ext+'?t='+Date.now();
   layer.style.backgroundImage='url("'+url+'")';
   layer.style.opacity=((+P['bg.dim']||35)/100).toFixed(2);
 }

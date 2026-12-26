@@ -1,0 +1,9 @@
+dist/
+platform-tools/
+*.keystore
+*.apk
+*.exe
+*.zip
+*.msi
+!third_party/*.msi
+!third_party/*.exe

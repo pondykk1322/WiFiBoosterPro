@@ -17,7 +17,7 @@ using Microsoft.Web.WebView2.WinForms;
 
 [assembly: AssemblyTitle("WiFi Booster Pro")]
 [assembly: AssemblyProduct("WiFi Booster Pro")]
-[assembly: AssemblyVersion("5.8.7.0")]
+[assembly: AssemblyVersion("5.8.8.0")]
 
 namespace WiFiBooster
 {
@@ -275,6 +275,10 @@ namespace WiFiBooster
             return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "WiFiBoosterPro");
         }
 
+        // โฟลเดอร์แยกต่างหากสำหรับรูปพื้นหลังที่ผู้ใช้เลือกเองเท่านั้น (map เป็น virtual host ให้ WebView2 โหลดได้
+        // จึงต้องแยกจาก DataDir() หลัก เพื่อไม่ให้ไฟล์อื่น เช่น prefs.txt หรือใบรับรอง VPN ถูกเปิดให้หน้าเว็บอ่านได้ไปด้วย)
+        internal static string BgDir() { return Path.Combine(DataDir(), "bg"); }
+
         // เก็บค่าตั้งค่าของโปรแกรม (ธีม ฯลฯ) เป็นไฟล์ข้อความ key=value เพราะหน้าเว็บที่ฝังไว้ใช้ localStorage ไม่ได้
         Dictionary<string, string> ReadPrefs()
         {
@@ -325,9 +329,9 @@ namespace WiFiBooster
                 if (string.IsNullOrEmpty(b64) || b64.Length > 16000000) { Send("line", "✘ ไฟล์รูปใหญ่เกินไป (ไม่เกิน 12 MB)"); return; }
                 byte[] bytes;
                 try { bytes = Convert.FromBase64String(b64); } catch (Exception) { Send("line", "✘ อ่านไฟล์รูปไม่สำเร็จ"); return; }
-                Directory.CreateDirectory(DataDir());
-                foreach (string f in Directory.GetFiles(DataDir(), "background.*")) { try { File.Delete(f); } catch (Exception) { } }
-                File.WriteAllBytes(Path.Combine(DataDir(), "background." + ext), bytes);
+                Directory.CreateDirectory(BgDir());
+                foreach (string f in Directory.GetFiles(BgDir(), "background.*")) { try { File.Delete(f); } catch (Exception) { } }
+                File.WriteAllBytes(Path.Combine(BgDir(), "background." + ext), bytes);
                 SetPref("bg.ext", ext);
                 SetPref("bg.on", "1");
                 Post("bg", ext, true);
@@ -336,7 +340,7 @@ namespace WiFiBooster
         }
         void ClearBgImage()
         {
-            try { foreach (string f in Directory.GetFiles(DataDir(), "background.*")) { try { File.Delete(f); } catch (Exception) { } } } catch (Exception) { }
+            try { foreach (string f in Directory.GetFiles(BgDir(), "background.*")) { try { File.Delete(f); } catch (Exception) { } } } catch (Exception) { }
             SetPref("bg.on", "0");
             Post("bg", "", true);
         }
@@ -505,7 +509,7 @@ namespace WiFiBooster
             Dictionary<string, string> pd = ReadPrefs();
             if (Portable()) pd["portable"] = "1";
             pd["ver"] = System.Reflection.Assembly.GetExecutingAssembly().GetName().Version.ToString(3);
-            pd["bg.dir"] = DataDir().Replace("\\", "/");
+            pd["bg.dir"] = "https://wbpbg.local"; // virtual host ที่ map ไปที่ BgDir() จริง (ดู SetVirtualHostNameToFolderMapping)
             string prefs = new JavaScriptSerializer().Serialize(pd).Replace("<", "\\u003c");
             return Resource("index.html")
                 .Replace("<link rel=\"stylesheet\" href=\"ui.css\">", "<script>window.__prefs=" + prefs + ";</script><style>" + Resource("ui.css") + "</style>")
@@ -576,6 +580,15 @@ namespace WiFiBooster
                     };
                     web.CoreWebView2.NewWindowRequested += delegate(object o, CoreWebView2NewWindowRequestedEventArgs e) { e.Handled = true; };
                     web.CoreWebView2.WebMessageReceived += OnMessage;
+                    // หน้าแอปโหลดด้วย NavigateToString (origin เป็น null) ซึ่ง Chromium/WebView2 จะบล็อกไม่ให้โหลดไฟล์ผ่าน file:// เสมอ
+                    // (นี่คือสาเหตุจริงที่รูปพื้นหลังที่ผู้ใช้เลือกไม่เคยแสดงผลเลยทุกรอบที่ผ่านมา) ต้อง map โฟลเดอร์เก็บรูปพื้นหลัง
+                    // ให้เป็น virtual host (เหมือนเสิร์ฟผ่าน https) แทน ถึงจะโหลดได้จริงจากหน้าที่โหลดด้วย NavigateToString
+                    try
+                    {
+                        Directory.CreateDirectory(BgDir());
+                        web.CoreWebView2.SetVirtualHostNameToFolderMapping("wbpbg.local", BgDir(), CoreWebView2HostResourceAccessKind.Allow);
+                    }
+                    catch (Exception) { }
                     web.CoreWebView2.NavigateToString(Page());
                     FixAutostartPath();
                     FinishTrayStart();
@@ -718,9 +731,9 @@ namespace WiFiBooster
                     if (!Regex.IsMatch(ext, "^(png|jpg|jpeg|gif|webp)$")) { Send("line", "✘ รองรับเฉพาะ PNG, JPG, GIF, WebP"); return; }
                     FileInfo fi = new FileInfo(path);
                     if (fi.Length > 12 * 1024 * 1024) { Send("line", "✘ ไฟล์รูปใหญ่เกินไป (ไม่เกิน 12 MB)"); return; }
-                    Directory.CreateDirectory(DataDir());
-                    foreach (string f in Directory.GetFiles(DataDir(), "background.*")) { try { File.Delete(f); } catch (Exception) { } }
-                    File.Copy(path, Path.Combine(DataDir(), "background." + ext), true);
+                    Directory.CreateDirectory(BgDir());
+                    foreach (string f in Directory.GetFiles(BgDir(), "background.*")) { try { File.Delete(f); } catch (Exception) { } }
+                    File.Copy(path, Path.Combine(BgDir(), "background." + ext), true);
                     SetPref("bg.ext", ext);
                     SetPref("bg.on", "1");
                     Post("bg", ext, true);
